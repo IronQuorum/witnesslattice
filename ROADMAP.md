@@ -62,6 +62,39 @@ Witnesslattice should let an independent verifier determine what an AI system wa
 
 **Acceptance test.** Verify a proof on a second machine without rerunning inference. Reject proof verification when the model, input commitment, or output is substituted. Record the reproducible benchmark and supported model limits.
 
+## Enterprise delivery milestones
+
+Start with change control for software delivery. Build the first pilot on phases 1–3, with evidence reconciliation alongside it. Advance hardware attestation and inference proofs as separate workstreams sized to customer requirements.
+
+### E1 — Pilot an approval-gated change workflow
+
+- [ ] Package a documented customer-hosted AWS/EKS deployment with an isolated agent, an independently administered gateway and verifier, and short-lived workload identities. Integrate GitHub and one ticketing system.
+- [ ] Start in observe-only mode and document which repositories, agents, and action types are covered. Enable enforcement for one bounded workflow after the customer confirms the expected behavior.
+- [ ] Bind each authorized write to a ticket, the exact proposed change, a scoped identity, and the approval and policy version. Independently verify the resulting PR, its head commit, and the required checks for that commit. Give security operators a separate way to suspend writes and revoke access.
+
+**Acceptance test.** Demonstrate an approved change, a denied change, and a change with incomplete verification evidence. Show that an auditor can distinguish all three without relying on the agent's summary. Measure review time and verification coverage against the customer's baseline.
+
+### E2 — Measure evidence coverage and export audit records
+
+- [ ] Reconcile gateway receipts with destination state and independently collected audit events where available. Correlate identities, action IDs, and revisions. Flag destination events with no matching receipt, missing or delayed events, and integrations that stop reporting. Present coverage by action and source so a successful check for one repository cannot stand in for another.
+- [ ] Store evidence in an append-only, tamper-evident audit store under customer control. Enforce retention and redaction rules, separate sensitive artifacts from signed metadata, and preserve the provenance of each evidence item.
+- [ ] Provide a searchable run timeline, alerts for gaps, and portable evidence bundles with an offline verifier. Document which conclusion can be reproduced from the bundle alone and which requires authenticated evidence from the customer's systems.
+
+**Acceptance test.** Surface an unmatched destination change, a delayed audit event, and a missing required record. Keep claims with inadequate evidence unverified. Show that a reviewer can validate an exported bundle on a separate machine and detect a modified record.
+
+### E3 — Operate and support production deployments
+
+- [ ] Add enterprise SSO, scoped roles for operators, approvers, and auditors, and audited changes to policy and access. Enforce isolation between workspaces and support customer-controlled signing keys, rotation, revocation, and verification of historical receipts under the applicable trust policy.
+- [ ] Define and test service behavior during outages. Block new protected writes when authorization or required evidence capture is unavailable. Preserve pending verifications, retry safely, and show when a connector is degraded. Document recovery objectives, upgrade and rollback procedures, and test backup restoration.
+- [ ] Publish deployment and incident runbooks, a security architecture and data-flow description, and a vulnerability reporting process. Export verification and coverage events to one SIEM with access controls and sensitive fields removed. Package onboarding and supported upgrade paths.
+
+**Acceptance test.** Run a pilot deployment through a connector outage, key rotation, and a backup restore. Confirm that unauthorized writes remain blocked, in-scope records remain verifiable, and the customer can investigate the incident from exported evidence.
+
+### E4 — Package the paid offering
+
+- [ ] Keep receipt formats, the standalone verifier, and the reference implementation open. Package supported customer-hosted deployment, policy and approval administration, continuous reconciliation, and enterprise integrations as the paid offering.
+- [ ] Define a fixed-scope pilot for one protected workflow, with agreed measures for evidence coverage, review time, and failure handling. Offer an annual production subscription for additional protected workflows and operating support once the pilot meets its exit criteria.
+
 ## Reference implementations and standards
 
 - [In-toto Statement v1](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md) and [DSSE](https://github.com/dsse-lf/dsse/blob/master/protocol.md)
