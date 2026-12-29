@@ -31,6 +31,14 @@ witnesslattice validate-contract --contract examples/task-contract.json \
 
 The CLI returns an error for malformed contracts or actions outside their declared scope. A successful check establishes schema validity and scope membership. Sender authentication, approval validation, and execution enforcement are separate roadmap work.
 
+## Signed outcome observations
+
+Run the offline claims demo with `sh examples/verify-claims.sh`. It signs a sample observation and then verifies it with an explicitly trusted key. The demo uses fixture data and a disposable key.
+
+The `sign-observations` command creates an in-toto/DSSE receipt bound to the exact contract bytes, tenant, run ID, source, and observation timestamp. The verifier uses its own `--trust-source SOURCE PUBLIC_KEY` pins and accepts observations up to 300 seconds old by default. `--max-age-seconds` adjusts that limit. A signer is responsible for its reported timestamp and evidence digest.
+
+The `verify-claims` command reports one verdict per required outcome. A matching observation from a trusted source is `verified`. A trusted observation that contradicts the expected value is `failed`. An outcome with no signed observation is `unverified`. The CLI exits successfully only if all required outcomes verify. Live source collection and artifact reconciliation are separate roadmap work.
+
 ## Trust model
 
 - A trusted observer should capture the artifacts and control the signing key independently of the AI process. The sample CLI signs the files it is given. Runtime capture and hardware-backed key custody are future integrations.
