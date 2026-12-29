@@ -6,6 +6,7 @@ Witnesslattice is an IronQuorum project. Its first release candidate is a comman
 
 See the [roadmap](ROADMAP.md) for planned task verification, independent tool observation, runtime attestation, and inference verification.
 The [use-case guide](USE_CASES.md) covers enterprise workflows and independent verification for multi-agent fleets.
+The [implementation queue](IMPLEMENTATION_QUEUE.md) maps each roadmap item and use case to a planned PR.
 
 ## Quickstart
 

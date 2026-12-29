@@ -3,6 +3,7 @@
 Witnesslattice should let an independent verifier determine what an AI system was asked to do, which actions it took, whether the requested outcome happened, and what evidence supports each conclusion. The same verification contract should work with a local model, an agent framework, a hosted LLM, or tools exposed through MCP.
 
 See the [use-case guide](USE_CASES.md) for enterprise examples and a multi-agent acceptance test.
+See the [implementation queue](IMPLEMENTATION_QUEUE.md) for the planned PRs, dependencies, and acceptance criteria.
 
 ## Phase 0 — Signed run artifacts
 
