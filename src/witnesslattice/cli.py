@@ -1,7 +1,10 @@
 """Command-line interface for producing and verifying evidence."""
 
 import argparse
+import json
 import sys
+from collections.abc import Iterator
+from dataclasses import asdict
 from pathlib import Path
 
 from cryptography.exceptions import UnsupportedAlgorithm
@@ -12,7 +15,13 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 )
 
 from .attestation import MAX_ENVELOPE_BYTES, RunEvidence, sign, verify
-from .task_contract import load_contract
+from .claim_receipts import (
+    DEFAULT_MAX_AGE_SECONDS,
+    load_observations,
+    sign_observations,
+    verify_claims,
+)
+from .task_contract import load_contract, load_contract_document
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -34,7 +43,61 @@ def _parser() -> argparse.ArgumentParser:
         "--action", nargs=3, metavar=("TOOL", "OPERATION", "RESOURCE"),
         help="Check whether an exact action is within the contract's scope",
     )
+
+    observations = commands.add_parser("sign-observations", help="Sign task observations")
+    observations.add_argument("--contract", type=Path, required=True)
+    observations.add_argument("--source", required=True)
+    observations.add_argument("--observations", type=Path, required=True)
+    observations.add_argument("--private-key", type=Path, required=True)
+    observations.add_argument("--attestation", type=Path, required=True)
+
+    claims = commands.add_parser("verify-claims", help="Verify task claims against trusted sources")
+    claims.add_argument("--contract", type=Path, required=True)
+    claims.add_argument("--receipt", type=Path, action="append", default=[])
+    claims.add_argument("--trust-source", nargs=2, action="append", default=[], metavar=("SOURCE", "PUBLIC_KEY"))
+    claims.add_argument("--max-age-seconds", type=int, default=DEFAULT_MAX_AGE_SECONDS)
     return parser
+
+
+def _private_key(path: Path) -> Ed25519PrivateKey:
+    key = serialization.load_pem_private_key(path.read_bytes(), password=None)
+    if not isinstance(key, Ed25519PrivateKey):
+        raise ValueError("Expected an Ed25519 private key")
+    return key
+
+
+def _public_key(path: Path) -> Ed25519PublicKey:
+    key = serialization.load_pem_public_key(path.read_bytes())
+    if not isinstance(key, Ed25519PublicKey):
+        raise ValueError("Expected a trusted Ed25519 public key")
+    return key
+
+
+def _read_receipt(path: Path) -> bytes:
+    with path.open("rb") as source:
+        return source.read(MAX_ENVELOPE_BYTES + 1)
+
+
+def _write_receipt(path: Path, envelope: bytes) -> None:
+    with path.open("xb") as destination:
+        destination.write(envelope)
+
+
+def _verify_claims_command(args: argparse.Namespace) -> int:
+    document = load_contract_document(args.contract)
+    keys = {}
+    for source, path in args.trust_source:
+        if source in keys:
+            raise ValueError("Provide exactly one trusted key for each source")
+        keys[source] = _public_key(Path(path))
+    receipts: Iterator[bytes] = (_read_receipt(path) for path in args.receipt)
+    verdicts = verify_claims(document, receipts, keys, max_age_seconds=args.max_age_seconds)
+    print(json.dumps({
+        "run_id": document.contract.run_id,
+        "contract_sha256": document.sha256,
+        "claims": [asdict(verdict) for verdict in verdicts],
+    }))
+    return 0 if all(verdict.verdict == "verified" for verdict in verdicts) else 1
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -52,22 +115,26 @@ def main(argv: list[str] | None = None) -> int:
                     print("Action matches the contract scope.")
             return 0
 
+        if args.command == "sign-observations":
+            envelope = sign_observations(
+                load_contract_document(args.contract),
+                args.source,
+                load_observations(args.observations),
+                _private_key(args.private_key),
+            )
+            _write_receipt(args.attestation, envelope)
+            print("Signed task observations.")
+            return 0
+
+        if args.command == "verify-claims":
+            return _verify_claims_command(args)
+
         evidence = RunEvidence(args.run_id, args.input, args.model, args.output)
         if args.command == "sign":
-            key = serialization.load_pem_private_key(args.private_key.read_bytes(), password=None)
-            if not isinstance(key, Ed25519PrivateKey):
-                raise ValueError("Expected an Ed25519 private key")
-            envelope = sign(evidence, key)
-            with args.attestation.open("xb") as destination:
-                destination.write(envelope)
+            _write_receipt(args.attestation, sign(evidence, _private_key(args.private_key)))
             print("Signed run evidence.")
         else:
-            key = serialization.load_pem_public_key(args.public_key.read_bytes())
-            if not isinstance(key, Ed25519PublicKey):
-                raise ValueError("Expected a trusted Ed25519 public key")
-            with args.attestation.open("rb") as source:
-                envelope = source.read(MAX_ENVELOPE_BYTES + 1)
-            verify(envelope, evidence, key)
+            verify(_read_receipt(args.attestation), evidence, _public_key(args.public_key))
             print("Verified the signature, run ID, and input, model, and output digests.")
     except (OSError, ValueError, TypeError, UnsupportedAlgorithm) as error:
         print(f"witnesslattice: {error}", file=sys.stderr)
