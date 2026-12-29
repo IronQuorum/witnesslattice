@@ -10,32 +10,14 @@ The [implementation queue](IMPLEMENTATION_QUEUE.md) maps each roadmap item and u
 
 ## Quickstart
 
-Requires Python 3.11 or later. This demo also uses OpenSSL to create a throwaway Ed25519 key. It uses sample artifacts and makes no AI service calls.
+Requires Python 3.11 or later and OpenSSL. From a checkout of this repository, run the offline demo to sign sample artifacts, verify them, and confirm verification rejects an altered file.
 
 ```sh
 python -m venv .venv
 . .venv/bin/activate
 python -m pip install .
 
-(
-  set -eu
-  work="$(mktemp -d)"
-  trap 'rm -rf -- "$work"' EXIT
-  umask 077
-  openssl genpkey -algorithm Ed25519 -out "$work/signer.pem"
-  openssl pkey -in "$work/signer.pem" -pubout -out "$work/trusted.pem"
-  printf '%s\n' '{"request":"Summarize this example"}' > "$work/input.json"
-  printf '%s\n' '{"model":"example-model","version":"1"}' > "$work/model.json"
-  printf '%s\n' '{"result":"Example response"}' > "$work/output.json"
-
-  witnesslattice sign --private-key "$work/signer.pem" \
-    --run-id demo-1 --input "$work/input.json" --model "$work/model.json" \
-    --output "$work/output.json" --attestation "$work/run.dsse.json"
-
-  witnesslattice verify --public-key "$work/trusted.pem" \
-    --run-id demo-1 --input "$work/input.json" --model "$work/model.json" \
-    --output "$work/output.json" --attestation "$work/run.dsse.json"
-)
+sh examples/verify-run.sh
 ```
 
 ## Trust model
@@ -52,5 +34,7 @@ Run evidence uses an [in-toto Statement v1](https://github.com/in-toto/attestati
 ```sh
 python -m unittest discover -s tests -v
 ```
+
+GitHub Actions builds the source distribution and wheel, installs the wheel, and runs the tests and offline demo on Python 3.11 through 3.14.
 
 Licensed under Apache-2.0. See [LICENSE](LICENSE).
