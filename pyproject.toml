@@ -9,7 +9,7 @@ description = "Independently verify signed evidence for an AI run"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
-dependencies = ["cryptography>=46"]
+dependencies = ["cryptography>=46", "pydantic>=2.13,<3"]
 
 [project.scripts]
 witnesslattice = "witnesslattice.cli:main"
