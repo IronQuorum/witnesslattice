@@ -5,6 +5,7 @@
 Witnesslattice is an IronQuorum project. Its first release candidate is a command-line tool for signing an AI run's evidence and verifying it offline. The verifier supplies a trusted public key, the expected run ID, and the input, model artifact, and output to check. The signed attestation contains their SHA-256 digests and run ID. The files stay with the parties that already hold them.
 
 See the [roadmap](ROADMAP.md) for planned task verification, independent tool observation, runtime attestation, and inference verification.
+The [use-case guide](USE_CASES.md) covers enterprise workflows and independent verification for multi-agent fleets.
 
 ## Quickstart
 
