@@ -1,0 +1,25 @@
+{
+  "version": "witnesslattice.task/v1",
+  "tenant": "ironquorum-demo",
+  "run_id": "demo-review-1",
+  "requester": "demo-reviewer",
+  "request_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "policy_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "allowed_actions": [
+    {
+      "tool": "github",
+      "operation": "read-checks",
+      "resource": "IronQuorum/wardlattice/pull/1",
+      "requires_approval": false
+    }
+  ],
+  "required_outcomes": [
+    {
+      "id": "required-checks-passed",
+      "source": "github",
+      "resource": "IronQuorum/wardlattice/pull/1",
+      "field": "required_checks_passed",
+      "equals": true
+    }
+  ]
+}

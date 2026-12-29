@@ -20,6 +20,17 @@ python -m pip install .
 sh examples/verify-run.sh
 ```
 
+## Task contracts
+
+The [example task contract](examples/task-contract.json) binds a run to a requester, tenant, request digest, policy digest, exact action scopes, and required outcomes. Validate the contract and check a proposed action locally.
+
+```sh
+witnesslattice validate-contract --contract examples/task-contract.json \
+  --action github read-checks IronQuorum/wardlattice/pull/1
+```
+
+The CLI returns an error for malformed contracts or actions outside their declared scope. A successful check establishes schema validity and scope membership. Sender authentication, approval validation, and execution enforcement are separate roadmap work.
+
 ## Trust model
 
 - A trusted observer should capture the artifacts and control the signing key independently of the AI process. The sample CLI signs the files it is given. Runtime capture and hardware-backed key custody are future integrations.

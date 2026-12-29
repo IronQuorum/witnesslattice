@@ -12,6 +12,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 )
 
 from .attestation import MAX_ENVELOPE_BYTES, RunEvidence, sign, verify
+from .task_contract import load_contract
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -27,13 +28,31 @@ def _parser() -> argparse.ArgumentParser:
         command.add_argument("--model", type=Path, required=True)
         command.add_argument("--output", type=Path, required=True)
         command.add_argument("--attestation", type=Path, required=True)
+    contract = commands.add_parser("validate-contract", help="Validate a task contract")
+    contract.add_argument("--contract", type=Path, required=True)
+    contract.add_argument(
+        "--action", nargs=3, metavar=("TOOL", "OPERATION", "RESOURCE"),
+        help="Check whether an exact action is within the contract's scope",
+    )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
-    evidence = RunEvidence(args.run_id, args.input, args.model, args.output)
     try:
+        if args.command == "validate-contract":
+            contract = load_contract(args.contract)
+            if args.action is None:
+                print("Task contract is valid.")
+            else:
+                grant = contract.match_action(*args.action)
+                if grant.requires_approval:
+                    print("Action matches the contract scope. Approval is required.")
+                else:
+                    print("Action matches the contract scope.")
+            return 0
+
+        evidence = RunEvidence(args.run_id, args.input, args.model, args.output)
         if args.command == "sign":
             key = serialization.load_pem_private_key(args.private_key.read_bytes(), password=None)
             if not isinstance(key, Ed25519PrivateKey):
