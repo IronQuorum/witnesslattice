@@ -2,6 +2,8 @@
 
 Witnesslattice should let an independent verifier determine what an AI system was asked to do, which actions it took, whether the requested outcome happened, and what evidence supports each conclusion. The same verification contract should work with a local model, an agent framework, a hosted LLM, or tools exposed through MCP.
 
+See the [use-case guide](USE_CASES.md) for enterprise examples and a multi-agent acceptance test.
+
 ## Phase 0 — Signed run artifacts
 
 **Available today.** The CLI signs an in-toto Statement v1 in a DSSE envelope. A verifier checks the signature against a trusted public key and compares the run ID and the SHA-256 digests of the input, model artifact, and output. The offline demo uses sample files. Each phase should preserve verification support for these receipts.
