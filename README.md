@@ -66,6 +66,21 @@ Install `'.[mcp]'` to use the MCP SDK adapter. A gateway administrator reviews a
 
 The test harness uses an in-memory MCP SDK server. It exercises the approved read operation and denies altered arguments, a changed manifest, and failed authorization before tool invocation. A live GitHub MCP demonstration is tracked separately in the implementation queue.
 
+## Local and hosted model observations
+
+Install the adapter with `python -m pip install '.[models]'`. Configure a gateway-owned `ModelProfile` for a local vLLM instance or an approved hosted Chat Completions endpoint such as the `gpt-5.4-mini-2026-03-17` snapshot. Use the same logical model resource and prompt digest in the task contract. Approve each endpoint destination under its gateway policy.
+
+The local reference profile uses the pinned Qwen model revision below. Run it in an isolated environment with vLLM and compute that supports the model.
+
+```sh
+vllm serve Qwen/Qwen3-4B-Instruct-2507 \
+  --revision cdbee75f17c01a7cc42f958dc650907174af0554 \
+  --served-model-name Qwen/Qwen3-4B-Instruct-2507 \
+  --host 127.0.0.1
+```
+
+`ModelObserver` checks the exact prompt digest and policy verdict before sending a request. Its receipt binds request and decoded response digests to the task contract and the policy decision. It records the configured version and the model label reported by the endpoint. Runtime and inference verification require additional evidence. The adapter tests exercise both reference profiles with fixture responses.
+
 ## Trust model
 
 - A trusted observer should capture the artifacts and control the signing key independently of the AI process. The sample CLI signs the files it is given. Runtime capture and hardware-backed key custody are future integrations.
