@@ -26,6 +26,7 @@ class GatewayDecision:
     policy_allowed: bool
     reason: str
     receipt: bytes = field(repr=False)
+    approval: OperationApproval | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -130,4 +131,4 @@ class PolicyGateway:
             },
         }, self._signing_key)
         self._record(receipt)
-        return GatewayDecision(permitted, decision.allowed, decision.reason, receipt)
+        return GatewayDecision(permitted, decision.allowed, decision.reason, receipt, approval)
