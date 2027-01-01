@@ -60,6 +60,12 @@ The gateway starts in observation mode, which records what policy would allow. E
 
 With OPA on `PATH` and the identity extra installed, run `python -m unittest discover -s tests -p test_policy_gateway.py -v`. The integration test starts a loopback OPA process and uses synthetic workload credentials. The gateway evaluates policy and records evidence. Tool invocation and deployment isolation are later integration steps.
 
+## Reviewed MCP tools
+
+Install `'.[mcp]'` to use the MCP SDK adapter. A gateway administrator reviews an exact HTTPS endpoint, destination audience, tool manifest, operation scope, and argument object. Use `tool_manifest_sha256` to pin the reviewed metadata. The adapter checks the task through `PolicyGateway`, resolves the credential inside the gateway, and compares the server's current manifest before issuing a call.
+
+The test harness uses an in-memory MCP SDK server. It exercises the approved read operation and denies altered arguments, a changed manifest, and failed authorization before tool invocation. A live GitHub MCP demonstration is tracked separately in the implementation queue.
+
 ## Trust model
 
 - A trusted observer should capture the artifacts and control the signing key independently of the AI process. The sample CLI signs the files it is given. Runtime capture and hardware-backed key custody are future integrations.
