@@ -2,6 +2,7 @@ import hashlib
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import create_autospec, patch
 
@@ -9,8 +10,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from witnesslattice.a2a_handoff import EXTENSION_URI, A2AHandoffStore
 from witnesslattice.action import ActionRequest
-from witnesslattice.attestation import decode_envelope, verify_statement
+from witnesslattice.attestation import decode_envelope, sign_statement, verify_statement
 from witnesslattice.fleet_budget import FleetBudgetLedger, FleetBudgetUnavailable, FleetLimits
+from witnesslattice.fleet_review import reconcile_fleet_budget
 from witnesslattice.handoff import HandoffAction, HandoffDenied, HandoffIssuer, HandoffRoot, HandoffVerifier
 from witnesslattice.opa import OpaPolicy, PolicyDecision
 from witnesslattice.policy_gateway import PolicyGateway
@@ -246,3 +248,36 @@ class HandoffTests(unittest.TestCase):
             unavailable = gate.authorize(self.document, root_action, "lead-token")
         self.assertFalse(unavailable.permitted)
         self.assertEqual(unavailable.reason, "fleet_budget_unavailable")
+
+    def test_fleet_review_handles_missing_late_duplicate_and_conflicting_decisions(self):
+        budget = FleetBudgetLedger(self.contract_file.with_suffix(".sqlite"), clock=self.clock)
+        budget.register_run(self.document, FleetLimits(max_actions=2, max_seconds=60))
+        gate = PolicyGateway(
+            self.identity, self.policy, self.gateway_key, self.records.append, mode="enforce", fleet_budget=budget,
+        )
+        root = self.action.model_copy(update={"agent_id": "lead"})
+        first = gate.authorize(self.document, root, "lead-token").receipt
+        second = self.verifier.authorize_action(gate, self.chain(), self.action, "checker-token").receipt
+        third = gate.authorize(self.document, root, "lead-token").receipt
+        unbudgeted = self.gate.authorize(self.document, root, "lead-token").receipt
+        snapshot = budget.snapshot(self.document)
+        key = self.gateway_key.public_key()
+        review = reconcile_fleet_budget(self.document, snapshot, (second, second, third, unbudgeted, b"invalid"), key)
+        self.assertEqual([item.status for item in review.entries[:2]], ["unverified", "matched"])
+        self.assertEqual({item.reason for item in review.entries[2:]}, {
+            "durable_charge_missing", "signed_decision_withheld_permission",
+        })
+        self.assertEqual(review.rejected_receipts, 1)
+        self.assertEqual(review.missing_charge_ordinals, ())
+        review = reconcile_fleet_budget(self.document, snapshot, (second, first), key)
+        self.assertEqual([item.status for item in review.entries], ["matched", "matched"])
+        partial = reconcile_fleet_budget(self.document, replace(snapshot, dispatches=snapshot.dispatches[1:]), (second,), key)
+        self.assertEqual(partial.missing_charge_ordinals, (1,))
+
+        inconsistent = verify_statement(decode_envelope(first), key)
+        inconsistent["predicate"]["authenticated_workload"] = self.by_id["checker"].spiffe_id
+        conflict = sign_statement(inconsistent, self.gateway_key)
+        review = reconcile_fleet_budget(self.document, snapshot, (second, first, conflict), key)
+        self.assertEqual(review.entries[0].reason, "signed_decisions_conflict")
+        review = reconcile_fleet_budget(self.document, snapshot, (second, conflict), key)
+        self.assertEqual(review.entries[0].reason, "signed_decision_conflicts_with_charge")
