@@ -1,0 +1,21 @@
+{
+  "version": "witnesslattice.workloads/v1",
+  "trust_domains": ["demo.ironquorum.test"],
+  "workloads": [
+    {
+      "tenant": "ironquorum-demo",
+      "agent_id": "ci-reviewer",
+      "owner": "platform-team",
+      "spiffe_id": "spiffe://demo.ironquorum.test/agents/ci-reviewer",
+      "destinations": ["review-service"]
+    }
+  ],
+  "destinations": [
+    {
+      "tenant": "ironquorum-demo",
+      "id": "review-service",
+      "audience": "spiffe://demo.ironquorum.test/services/review",
+      "broker_spiffe_id": "spiffe://demo.ironquorum.test/services/witnesslattice"
+    }
+  ]
+}

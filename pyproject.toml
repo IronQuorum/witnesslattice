@@ -11,6 +11,9 @@ requires-python = ">=3.11"
 license = "Apache-2.0"
 dependencies = ["cryptography>=46", "pydantic>=2.13,<3"]
 
+[project.optional-dependencies]
+identity = ["spiffe>=0.4.2,<0.5"]
+
 [project.scripts]
 witnesslattice = "witnesslattice.cli:main"
 

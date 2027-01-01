@@ -56,6 +56,9 @@ def _parser() -> argparse.ArgumentParser:
     claims.add_argument("--receipt", type=Path, action="append", default=[])
     claims.add_argument("--trust-source", nargs=2, action="append", default=[], metavar=("SOURCE", "PUBLIC_KEY"))
     claims.add_argument("--max-age-seconds", type=int, default=DEFAULT_MAX_AGE_SECONDS)
+
+    registry = commands.add_parser("validate-workload-registry", help="Validate a workload identity registry")
+    registry.add_argument("--registry", type=Path, required=True)
     return parser
 
 
@@ -128,6 +131,17 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "verify-claims":
             return _verify_claims_command(args)
+
+        if args.command == "validate-workload-registry":
+            try:
+                from .workload_identity import load_registry
+            except ModuleNotFoundError as error:
+                if error.name != "spiffe":
+                    raise
+                raise ValueError("Install witnesslattice with the identity extra") from None
+            load_registry(args.registry)
+            print("Workload registry is valid.")
+            return 0
 
         evidence = RunEvidence(args.run_id, args.input, args.model, args.output)
         if args.command == "sign":

@@ -39,6 +39,19 @@ The `sign-observations` command creates an in-toto/DSSE receipt bound to the exa
 
 The `verify-claims` command reports one verdict per required outcome. A matching observation from a trusted source is `verified`. A trusted observation that contradicts the expected value is `failed`. An outcome with no signed observation is `unverified`. The CLI exits successfully only if all required outcomes verify. Live source collection and artifact reconciliation are separate roadmap work.
 
+## Workload identity
+
+Install the optional SPIFFE integration and validate the example registry offline.
+
+```sh
+python -m pip install '.[identity]'
+witnesslattice validate-workload-registry --registry examples/workload-registry.json
+```
+
+The registry binds a tenant and agent ID to its owner, exact SPIFFE ID, and allowed destinations. A gateway process can use `WorkloadIdentityBroker` with a `spiffe.WorkloadApiClient` connected to a trusted local Workload API. The broker verifies the agent's JWT-SVID for the configured gateway audience and fetches a separate gateway credential for the exact destination audience.
+
+Configure the Workload API endpoint and registry in the gateway's administration boundary. Use returned destination credentials only inside that process and exclude them from responses and logs. The destination must validate the gateway identity and its own audience. The component tests simulate the Workload API. A deployed policy gateway and live SPIRE registration are separate integration work.
+
 ## Trust model
 
 - A trusted observer should capture the artifacts and control the signing key independently of the AI process. The sample CLI signs the files it is given. Runtime capture and hardware-backed key custody are future integrations.
