@@ -81,6 +81,18 @@ vllm serve Qwen/Qwen3-4B-Instruct-2507 \
 
 `ModelObserver` checks the exact prompt digest and policy verdict before sending a request. Its receipt binds request and decoded response digests to the task contract and the policy decision. It records the configured version and the model label reported by the endpoint. Runtime and inference verification require additional evidence. The adapter tests exercise both reference profiles with fixture responses.
 
+## Verify an exact GitHub CI claim
+
+Install the read-only verifier with `python -m pip install '.[github]'`. Set the expected repository, pull request, commit, checks, and trusted GitHub App IDs independently of the agent. The bundled examples refer to a public Wardlattice pull request.
+
+```sh
+witnesslattice verify-ci --review examples/wardlattice-ci-review.json --claim examples/wardlattice-ci-claim.json
+```
+
+The verifier reads the PR head and check runs from GitHub. It requires complete evidence for the exact commit, check name, and producer before treating the check as passed. The verdict describes whether the claim agrees with GitHub. The `checks_passed` field separately reports the observed check outcome. Supply a separately administered read-only credential through `WITNESSLATTICE_GITHUB_TOKEN` when required.
+
+To sign the observed outcome, supply `--contract`, `--private-key`, and `--attestation`. The contract request digest must match the exact review file bytes and contain the GitHub `required_checks_passed` criterion for that pull request. A missing or ambiguous observation stays unverified. The live model-through-MCP demonstration remains an integration milestone.
+
 ## Trust model
 
 - A trusted observer should capture the artifacts and control the signing key independently of the AI process. The sample CLI signs the files it is given. Runtime capture and hardware-backed key custody are future integrations.

@@ -3,3 +3,5 @@ include examples/task-contract.json
 include examples/verify-claims.sh
 include examples/workload-registry.json
 include examples/opa/gateway.rego
+include examples/wardlattice-ci-review.json
+include examples/wardlattice-ci-claim.json
