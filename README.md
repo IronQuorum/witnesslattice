@@ -114,6 +114,12 @@ When a paused task resumes, the gateway authenticates the workload again and che
 
 Use `OperationLedger` in the protected dispatcher after authorization. It reserves one sender for an exact operation and approval in a customer-controlled SQLite file. The sender must propagate the same derived destination key on every attempt. Independent readback can confirm an applied or rolled-back operation. An uncertain operation stays unresolved unless fresh readback establishes the outcome or an idempotent destination confirms it is absent. A retry uses new evidence and consumes a bounded attempt. Authenticate and check current policy before dispatching the reserved attempt. The reference is single-node and the tests use a synthetic destination.
 
+## Route one sandbox support ticket
+
+`ProtectedTicketRouter` combines an exact human-approved queue change, an independently recorded gateway decision, the operation ledger, and separate writer and verifier accounts. The reference sandbox supports a route endpoint with the derived idempotency key and a read-only endpoint for the operation and current queue. The tests cover a correct route, a lost acknowledgement, a conflicting queue, and repeated submissions.
+
+Bind the sandbox profile to an exact tenant, destination, ticket, and set of approved queues. Use separate gateway-managed credentials for `SandboxTicketWriter` and `SandboxTicketReader`. A missing acknowledgement triggers readback before any retry. The reference endpoint must report absence explicitly and return the stored intent digest for an operation it already observed. The customer Jira adapter supports live reads independently of this reference write interface.
+
 ## Trust model
 
 - A trusted observer should capture the artifacts and control the signing key independently of the AI process. The sample CLI signs the files it is given. Runtime capture and hardware-backed key custody are future integrations.
