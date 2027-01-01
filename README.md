@@ -52,6 +52,14 @@ The registry binds a tenant and agent ID to its owner, exact SPIFFE ID, and allo
 
 Configure the Workload API endpoint and registry in the gateway's administration boundary. Use returned destination credentials only inside that process and exclude them from responses and logs. The destination must validate the gateway identity and its own audience. The component tests simulate the Workload API. A deployed policy gateway and live SPIRE registration are separate integration work.
 
+## Independent policy decisions
+
+`PolicyGateway` combines the authenticated workload, exact task contract scope, and a decision from an administrator-controlled OPA sidecar. The signed in-toto decision binds the action and decision mode to the contract digest and the policy revision OPA returned. Attach a receipt writer that raises on failure. The gateway records the decision before returning permission.
+
+The gateway starts in observation mode, which records what policy would allow. Enforcement mode also checks the contract scope and denies actions that require approval. The OPA sidecar must load policy and trusted policy digest metadata together. The [reference rule](examples/opa/gateway.rego) allows one read-only action.
+
+With OPA on `PATH` and the identity extra installed, run `python -m unittest discover -s tests -p test_policy_gateway.py -v`. The integration test starts a loopback OPA process and uses synthetic workload credentials. The gateway evaluates policy and records evidence. Tool invocation and deployment isolation are later integration steps.
+
 ## Trust model
 
 - A trusted observer should capture the artifacts and control the signing key independently of the AI process. The sample CLI signs the files it is given. Runtime capture and hardware-backed key custody are future integrations.

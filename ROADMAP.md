@@ -23,6 +23,7 @@ The offline CLI validates task contracts, signs portable observations, and repor
 ## Phase 2 — Independent model and MCP observation
 
 - [x] Add a tenant-scoped workload identity registry and gateway-side SPIFFE JWT-SVID resolution. Exercise expiry, identity substitution, audience binding, and tenant boundaries with component tests.
+- [x] Evaluate exact contract scope and the approved policy revision through OPA. Record a signed decision in observation and enforcement modes.
 - [ ] Build a gateway outside the agent. Give the gateway scoped credentials and enforce network access so the pilot agent can invoke tools only through it. Use the official MCP Python SDK for tool calls and OPA for policy decisions.
 - [ ] Check the tool server identity, tool name, schema version, and arguments before invoking the call. Record policy outcome and revision, argument and result digests, and any execution error. Keep credentials and sensitive raw payloads out of receipts and logs.
 - [ ] Add a self-hosted adapter using a pinned Qwen3-4B-Instruct-2507 model on vLLM and a hosted LLM adapter. Capture what each endpoint receives and returns. Treat a hosted provider's runtime and computation claims as unverified until the provider supplies evidence the verifier can validate.
