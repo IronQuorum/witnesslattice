@@ -10,6 +10,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from witnesslattice.a2a_handoff import EXTENSION_URI, A2AHandoffStore
 from witnesslattice.action import ActionRequest
 from witnesslattice.attestation import decode_envelope, verify_statement
+from witnesslattice.fleet_budget import FleetBudgetLedger, FleetBudgetUnavailable, FleetLimits
 from witnesslattice.handoff import HandoffAction, HandoffDenied, HandoffIssuer, HandoffRoot, HandoffVerifier
 from witnesslattice.opa import OpaPolicy, PolicyDecision
 from witnesslattice.policy_gateway import PolicyGateway
@@ -223,3 +224,25 @@ class HandoffTests(unittest.TestCase):
         self.policy.evaluate.assert_not_called()
         next_grant = self.issuer.issue("lead", "lead-token", "checker", (self.read,), expires_at=NOW + 60)
         self.assertTrue(store.create(self.verifier, (next_grant,), "lead-token", context_id="second-thread").message_id)
+
+    def test_root_and_delegated_authority_draw_from_the_same_budget(self):
+        budget = FleetBudgetLedger(self.contract_file.with_suffix(".sqlite"), clock=self.clock)
+        budget.register_run(self.document, FleetLimits(max_actions=2, max_seconds=60))
+        gate = PolicyGateway(
+            self.identity, self.policy, self.gateway_key, self.records.append, mode="enforce", fleet_budget=budget,
+        )
+        root_action = self.action.model_copy(update={"agent_id": "lead"})
+        self.assertTrue(gate.authorize(self.document, root_action, "lead-token").permitted)
+        chain = self.chain()
+        result = self.verifier.authorize_action(gate, chain, self.action, "checker-token")
+        self.assertTrue(result.permitted)
+        predicate = verify_statement(decode_envelope(result.receipt), self.gateway_key.public_key())["predicate"]
+        self.assertEqual(predicate["fleet_charge"]["remaining_actions"], 0)
+        self.assertEqual(predicate["handoff_sha256"], hashlib.sha256(chain[-1]).hexdigest())
+        rejected = self.verifier.authorize_action(gate, chain, self.action, "checker-token")
+        self.assertFalse(rejected.permitted)
+        self.assertEqual(rejected.reason, "fleet_action_limit")
+        with patch.object(budget, "charge", side_effect=FleetBudgetUnavailable):
+            unavailable = gate.authorize(self.document, root_action, "lead-token")
+        self.assertFalse(unavailable.permitted)
+        self.assertEqual(unavailable.reason, "fleet_budget_unavailable")

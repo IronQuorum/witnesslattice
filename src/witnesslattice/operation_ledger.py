@@ -2,12 +2,9 @@
 
 import hashlib
 import json
-import os
 import sqlite3
-import stat
 import time
-from collections.abc import Callable, Iterator
-from contextlib import closing, contextmanager
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -16,6 +13,7 @@ from uuid import uuid4
 from pydantic import Field
 
 from .action import ActionRequest
+from .sqlite_ledger import ensure_database, write_transaction
 from .task_contract import ContractModel, Identifier, SHA256
 
 
@@ -77,13 +75,8 @@ class OperationLedger:
         self._clock = clock
         self._lease_seconds = lease_seconds
         self._max_attempts = max_attempts
-        try:
-            fd = os.open(database, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
-            os.close(fd)
-        except FileExistsError:
-            if not stat.S_ISREG(database.lstat().st_mode):
-                raise ValueError("Operation ledger requires a regular database file") from None
-        with self._transaction() as connection:
+        ensure_database(database)
+        with write_transaction(self._database) as connection:
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS operations (
@@ -104,14 +97,6 @@ class OperationLedger:
                 )
                 """
             )
-
-    @contextmanager
-    def _transaction(self) -> Iterator[sqlite3.Connection]:
-        with closing(sqlite3.connect(self._database, timeout=5.0)) as connection:
-            connection.row_factory = sqlite3.Row
-            with connection:
-                connection.execute("BEGIN IMMEDIATE")
-                yield connection
 
     @staticmethod
     def _key(intent: OperationIntent) -> tuple[str, str]:
@@ -140,7 +125,7 @@ class OperationLedger:
 
     def reserve(self, intent: OperationIntent) -> Reservation:
         """Allow one initial sender and return existing state to concurrent callers."""
-        with self._transaction() as connection:
+        with write_transaction(self._database) as connection:
             row = self._row(connection, intent)
             if row is not None:
                 if row["state"] == "pending" and row["lease_until"] <= self._clock():
@@ -181,7 +166,7 @@ class OperationLedger:
         """Close the sender's current reservation using independent evidence when available."""
         if observation is not None:
             self._check_readback(intent, observation)
-        with self._transaction() as connection:
+        with write_transaction(self._database) as connection:
             row = self._row(connection, intent)
             if row is None or row["state"] != "pending" or row["attempt_token"] != attempt_token:
                 raise OperationConflict("Sender no longer has the current reservation")
@@ -196,7 +181,7 @@ class OperationLedger:
     ) -> Reservation:
         """Resolve an uncertain write or reserve one scoped retry at an idempotent destination."""
         self._check_readback(intent, observation)
-        with self._transaction() as connection:
+        with write_transaction(self._database) as connection:
             row = self._row(connection, intent)
             if row is None:
                 raise OperationConflict("Operation must be reserved before reconciliation")

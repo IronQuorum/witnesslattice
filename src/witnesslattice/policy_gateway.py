@@ -2,7 +2,7 @@
 
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Literal
 from uuid import uuid4
 
@@ -11,6 +11,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 from .action import ActionRequest, DelegatedAuthority
 from .approval import ApprovalDenied, OperationApproval, verify_approval
 from .attestation import STATEMENT_TYPE, sign_statement
+from .fleet_budget import FleetBudgetLedger, FleetBudgetUnavailable
 from .opa import OpaPolicy, PolicyUnavailable
 from .task_contract import ContractDocument
 from .workload_identity import Workload, WorkloadIdentityBroker, WorkloadIdentityError
@@ -45,6 +46,7 @@ class PolicyGateway:
         signing_key: Ed25519PrivateKey, record: Callable[[bytes], None], *,
         mode: Mode = "observe",
         approval_keys: Mapping[tuple[str, str], Ed25519PublicKey] | None = None,
+        fleet_budget: FleetBudgetLedger | None = None,
     ):
         if mode not in ("observe", "enforce"):
             raise ValueError("Gateway mode must be observe or enforce")
@@ -54,6 +56,7 @@ class PolicyGateway:
         self._record = record
         self._mode = mode
         self._approval_keys = dict(approval_keys or {})
+        self._fleet_budget = fleet_budget
 
     def _evaluate(
         self, document: ContractDocument, action: ActionRequest, workload: Workload,
@@ -111,17 +114,36 @@ class PolicyGateway:
             else:
                 decision = self._evaluate(document, action, workload, arguments, approval_receipt)
 
+        approval = decision.approval
+        decision_id = str(uuid4())
+        charge = None
+        if self._fleet_budget is not None and decision.allowed and self._mode == "enforce" and workload_id is not None:
+            authority_deadlines = [item.expires_at for item in (approval, delegation) if item is not None]
+            try:
+                charge = self._fleet_budget.charge(
+                    document, decision_id, workload_id, handoff_sha256=delegation.receipt_sha256 if delegation else None,
+                    authority_expires_at=min(authority_deadlines, default=None),
+                )
+            except FleetBudgetUnavailable:
+                decision = _PolicyCheck(False, "fleet_budget_unavailable", decision.revision, approval)
+            else:
+                if not charge.permitted:
+                    decision = _PolicyCheck(False, charge.reason, decision.revision, approval)
+
         decided_at = time.time()
         if delegation is not None and delegation.expires_at <= decided_at:
             decision = _PolicyCheck(False, "delegated_authority_expired", decision.revision, decision.approval)
+        if decision.allowed and approval is not None and approval.expires_at <= decided_at:
+            decision = _PolicyCheck(False, "approval_expired", decision.revision, approval)
+        if charge is not None and charge.expires_at is not None and charge.permitted and charge.expires_at <= decided_at:
+            decision = _PolicyCheck(False, "fleet_time_limit", decision.revision, approval)
         permitted = decision.allowed and self._mode == "enforce"
-        approval = decision.approval
         receipt = sign_statement({
             "_type": STATEMENT_TYPE,
             "subject": [{"name": "task-contract", "digest": {"sha256": document.sha256}}],
             "predicateType": POLICY_PREDICATE_TYPE,
             "predicate": {
-                "decision_id": str(uuid4()),
+                "decision_id": decision_id,
                 "decided_at": int(decided_at),
                 "tenant": contract.tenant,
                 "run_id": contract.run_id,
@@ -132,6 +154,7 @@ class PolicyGateway:
                 "approval_id": approval.approval_id if approval is not None else None,
                 "approved_arguments_sha256": approval.arguments_sha256 if approval is not None else None,
                 **({"handoff_sha256": delegation.receipt_sha256} if delegation is not None else {}),
+                **({"fleet_charge": asdict(charge)} if charge is not None else {}),
                 "mode": self._mode,
                 "policy_allowed": decision.allowed,
                 "permitted": permitted,
