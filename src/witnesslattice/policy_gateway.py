@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
-from .action import ActionRequest
+from .action import ActionRequest, DelegatedAuthority
 from .approval import ApprovalDenied, OperationApproval, verify_approval
 from .attestation import STATEMENT_TYPE, sign_statement
 from .opa import OpaPolicy, PolicyUnavailable
@@ -95,6 +95,7 @@ class PolicyGateway:
     def authorize(
         self, document: ContractDocument, action: ActionRequest, token: str, *,
         arguments: bytes | None = None, approval_receipt: bytes | None = None,
+        delegation: DelegatedAuthority | None = None,
     ) -> GatewayDecision:
         """Record a signed decision before releasing an enforcement result."""
         contract = document.contract
@@ -105,8 +106,14 @@ class PolicyGateway:
             decision = _PolicyCheck(False, "identity_denied")
         else:
             workload_id = workload.spiffe_id
-            decision = self._evaluate(document, action, workload, arguments, approval_receipt)
+            if delegation is not None and delegation.recipient_spiffe_id != workload_id:
+                decision = _PolicyCheck(False, "delegated_identity_mismatch")
+            else:
+                decision = self._evaluate(document, action, workload, arguments, approval_receipt)
 
+        decided_at = time.time()
+        if delegation is not None and delegation.expires_at <= decided_at:
+            decision = _PolicyCheck(False, "delegated_authority_expired", decision.revision, decision.approval)
         permitted = decision.allowed and self._mode == "enforce"
         approval = decision.approval
         receipt = sign_statement({
@@ -115,7 +122,7 @@ class PolicyGateway:
             "predicateType": POLICY_PREDICATE_TYPE,
             "predicate": {
                 "decision_id": str(uuid4()),
-                "decided_at": int(time.time()),
+                "decided_at": int(decided_at),
                 "tenant": contract.tenant,
                 "run_id": contract.run_id,
                 "action": action.model_dump(mode="json"),
@@ -124,6 +131,7 @@ class PolicyGateway:
                 "evaluated_policy_sha256": decision.revision,
                 "approval_id": approval.approval_id if approval is not None else None,
                 "approved_arguments_sha256": approval.arguments_sha256 if approval is not None else None,
+                **({"handoff_sha256": delegation.receipt_sha256} if delegation is not None else {}),
                 "mode": self._mode,
                 "policy_allowed": decision.allowed,
                 "permitted": permitted,
