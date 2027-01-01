@@ -13,7 +13,7 @@ from witnesslattice.action import ActionRequest
 from witnesslattice.attestation import decode_envelope, sign_statement, verify_statement
 from witnesslattice.fleet_budget import FleetBudgetLedger, FleetBudgetUnavailable, FleetLimits
 from witnesslattice.fleet_review import reconcile_fleet_budget
-from witnesslattice.handoff import HandoffAction, HandoffDenied, HandoffIssuer, HandoffRoot, HandoffVerifier
+from witnesslattice.handoff import HandoffAction, HandoffArchive, HandoffDenied, HandoffIssuer, HandoffRoot, HandoffVerifier
 from witnesslattice.opa import OpaPolicy, PolicyDecision
 from witnesslattice.policy_gateway import PolicyGateway
 from witnesslattice.task_contract import load_contract_document
@@ -281,3 +281,51 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(review.entries[0].reason, "signed_decisions_conflict")
         review = reconcile_fleet_budget(self.document, snapshot, (second, conflict), key)
         self.assertEqual(review.entries[0].reason, "signed_decision_conflicts_with_charge")
+
+    def test_historical_fleet_review_requires_complete_handoffs_for_worker_permissions(self):
+        budget = FleetBudgetLedger(self.contract_file.with_suffix(".sqlite"), clock=self.clock)
+        budget.register_run(self.document, FleetLimits(max_actions=3, max_seconds=60))
+        gate = PolicyGateway(
+            self.identity, self.policy, self.gateway_key, self.records.append, mode="enforce", fleet_budget=budget,
+        )
+        root = self.action.model_copy(update={"agent_id": "lead"})
+        parent, child = self.chain()
+        receipts = (
+            gate.authorize(self.document, root, "lead-token").receipt,
+            self.verifier.authorize_action(gate, (parent, child), self.action, "checker-token").receipt,
+            gate.authorize(self.document, self.action, "checker-token").receipt,
+        )
+        self.clock.return_value = NOW + 120
+        snapshot = budget.snapshot(self.document)
+        key = self.gateway_key.public_key()
+        with self.assertRaises(HandoffDenied):
+            self.verifier.verify_chain((parent, child))
+        partial = reconcile_fleet_budget(
+            self.document, snapshot, receipts, key, handoffs=HandoffArchive(self.verifier, (child, b"invalid")),
+        )
+        self.assertEqual([item.reason for item in partial.entries], [
+            "root_permission_matches_charge", "handoff_or_parent_missing", "worker_permission_lacks_handoff",
+        ])
+        self.assertEqual(partial.rejected_handoff_receipts, 1)
+
+        archive = HandoffArchive(self.verifier, (child, parent, child))
+        complete = reconcile_fleet_budget(self.document, snapshot, reversed(receipts), key, handoffs=archive)
+        self.assertEqual(complete.entries[1].reason, "signed_permission_matches_handoff_lineage")
+        self.assertEqual(complete.entries[1].status, "matched")
+
+        later = verify_statement(decode_envelope(receipts[1]), key)
+        later["predicate"]["decided_at"] = NOW + 31
+        late_receipt = sign_statement(later, self.gateway_key)
+        late = reconcile_fleet_budget(
+            self.document, snapshot, (receipts[0], late_receipt, receipts[2]), key, handoffs=archive,
+        )
+        self.assertEqual(late.entries[1].reason, "handoff_lineage_invalid_at_decision")
+
+        widened = verify_statement(decode_envelope(receipts[1]), key)
+        widened["predicate"]["action"]["operation"] = self.approval.grant.operation
+        widened["predicate"]["approval_id"] = "fixture-review"
+        out_of_scope = sign_statement(widened, self.gateway_key)
+        failed = reconcile_fleet_budget(
+            self.document, snapshot, (receipts[0], out_of_scope, receipts[2]), key, handoffs=archive,
+        )
+        self.assertEqual(failed.entries[1].reason, "signed_action_exceeds_handoff")
