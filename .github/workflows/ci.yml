@@ -33,7 +33,7 @@ jobs:
         run: |
           wheels=(dist/*.whl)
           test "${#wheels[@]}" -eq 1
-          python -m pip install "${wheels[0]}[identity,mcp,models]"
+          python -m pip install "${wheels[0]}[identity,mcp,models,github]"
       - name: Install the pinned OPA sidecar for the integration test
         if: matrix.python-version == '3.12'
         env:

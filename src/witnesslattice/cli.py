@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Iterator
 from dataclasses import asdict
@@ -59,6 +60,13 @@ def _parser() -> argparse.ArgumentParser:
 
     registry = commands.add_parser("validate-workload-registry", help="Validate a workload identity registry")
     registry.add_argument("--registry", type=Path, required=True)
+
+    ci = commands.add_parser("verify-ci", help="Verify a CI claim against the exact GitHub pull request head")
+    ci.add_argument("--review", type=Path, required=True)
+    ci.add_argument("--claim", type=Path, required=True)
+    ci.add_argument("--contract", type=Path)
+    ci.add_argument("--private-key", type=Path)
+    ci.add_argument("--attestation", type=Path)
     return parser
 
 
@@ -103,6 +111,32 @@ def _verify_claims_command(args: argparse.Namespace) -> int:
     return 0 if all(verdict.verdict == "verified" for verdict in verdicts) else 1
 
 
+def _verify_ci_command(args: argparse.Namespace) -> int:
+    try:
+        from .github_checks import (
+            CiClaim, CiReview, GitHubChecks, observations_for_ci, parse_ci_document, read_ci_document,
+        )
+    except ModuleNotFoundError as error:
+        if error.name != "httpx":
+            raise
+        raise ValueError("Install witnesslattice with the github extra") from None
+
+    signing_args = (args.contract, args.private_key, args.attestation)
+    if any(signing_args) and not all(signing_args):
+        raise ValueError("Provide the contract, key, and attestation together to sign an observation")
+    review_bytes = read_ci_document(args.review)
+    review = CiReview.model_validate(parse_ci_document(review_bytes))
+    claim = CiClaim.model_validate(parse_ci_document(read_ci_document(args.claim)))
+    client = GitHubChecks(os.environ.get("WITNESSLATTICE_GITHUB_TOKEN"))
+    result = client.verify(review, claim)
+    if all(signing_args) and result.checks_passed is not None:
+        document = load_contract_document(args.contract)
+        observations = observations_for_ci(document, review, review_bytes, result)
+        _write_receipt(args.attestation, sign_observations(document, "github", observations, _private_key(args.private_key)))
+    print(json.dumps(asdict(result)))
+    return 0 if result.verdict == "verified" else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
@@ -131,6 +165,9 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "verify-claims":
             return _verify_claims_command(args)
+
+        if args.command == "verify-ci":
+            return _verify_ci_command(args)
 
         if args.command == "validate-workload-registry":
             try:
