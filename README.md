@@ -110,7 +110,9 @@ Write explicit status or assignee criteria in the task contract. The reader fetc
 
 Use `sign-approval` in a separately administered approval process. Give it the task contract, exact action document, exact operation argument bytes, tenant-approved signer identity and key, and a short expiry. Configure trusted keys on the gateway using the tenant and approver. The receipt binds the exact contract, operation, identity, destination, and argument digest.
 
-When a paused task resumes, the gateway authenticates the workload again and checks the approval against current policy and time. Changing the operation or arguments requires another approval. This gate returns signed decision evidence. Durable consumption, retry reconciliation, and the protected write dispatcher are separate roadmap work.
+When a paused task resumes, the gateway authenticates the workload again and checks the approval against current policy and time. Changing the operation or arguments requires another approval. This gate returns signed decision evidence.
+
+Use `OperationLedger` in the protected dispatcher after authorization. It reserves one sender for an exact operation and approval in a customer-controlled SQLite file. The sender must propagate the same derived destination key on every attempt. Independent readback can confirm an applied or rolled-back operation. An uncertain operation stays unresolved unless fresh readback establishes the outcome or an idempotent destination confirms it is absent. A retry uses new evidence and consumes a bounded attempt. Authenticate and check current policy before dispatching the reserved attempt. The reference is single-node and the tests use a synthetic destination.
 
 ## Trust model
 
@@ -124,6 +126,7 @@ When a paused task resumes, the gateway authenticates the workload again and che
 Run evidence uses an [in-toto Statement v1](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md) in a [DSSE envelope](https://github.com/dsse-lf/dsse/blob/master/protocol.md). The profile uses one Ed25519 signature, three ordered subjects named `input`, `model`, and `output`, and a witnesslattice AI-run predicate with the run ID.
 
 ```sh
+python -m pip install '.[identity,mcp,models,github,outcomes]'
 python -m unittest discover -s tests -v
 ```
 
