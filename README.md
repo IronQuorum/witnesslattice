@@ -140,6 +140,12 @@ To review budget coverage, take the ledger's `snapshot` for the exact contract a
 
 Supply a `HandoffArchive` with the original signed grant receipts and the independently archived registry, root configuration, and authority key for the run. For each charged worker permission, the reviewer checks the complete lineage, exact recipient and action, and the recorded authorization time. An omitted parent or a worker permission without a handoff appears as unverified.
 
+## Review deployed agent releases
+
+An operator can sign an `ApprovedRelease` that pins the runtime image, model manifest, instruction bundle, and tool inventory for a registered deployment. An independently administered observer signs the digests it can inspect. `ReleaseVerifier` checks the expected active release and both pinned keys, detects artifact drift, and reports unavailable or stale runtime evidence.
+
+The reference tests simulate the deployment observation. A live collector and gateway admission based on the review are tracked separately.
+
 ## Trust model
 
 - A trusted observer should capture the artifacts and control the signing key independently of the AI process. The sample CLI signs the files it is given. Runtime capture and hardware-backed key custody are future integrations.
