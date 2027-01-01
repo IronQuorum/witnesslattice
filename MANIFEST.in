@@ -1,3 +1,4 @@
 include examples/verify-run.sh
 include examples/task-contract.json
 include examples/verify-claims.sh
+include examples/workload-registry.json

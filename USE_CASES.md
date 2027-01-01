@@ -2,7 +2,7 @@
 
 An enterprise should be able to independently answer five questions about an agent-driven workflow. Who authorized it? What authority traveled between agents? What did the agents actually do? Did the intended result happen? Which of those answers have evidence?
 
-This guide describes target capabilities and the evidence each use case would require. The current CLI signs and verifies run artifacts. The [roadmap](ROADMAP.md) tracks delivery of the wider verification system.
+This guide describes target capabilities and the evidence each use case would require. The offline CLI signs and verifies run artifacts, validates task contracts and workload registries, and evaluates signed outcome observations. The [roadmap](ROADMAP.md) tracks delivery of live verification for these workflows.
 
 ## Who verifies a fleet of cooperating agents?
 

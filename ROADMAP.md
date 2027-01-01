@@ -11,15 +11,18 @@ See the [implementation queue](IMPLEMENTATION_QUEUE.md) for the planned PRs, dep
 
 ## Phase 1 — Task contracts and claim verification
 
+The offline CLI validates task contracts, signs portable observations, and reports a verdict for each required outcome. The signed fixture demo exercises verification against pinned observer keys.
+
 - [ ] Define a versioned task contract with a verifier-issued run ID, request digest, allowed tools and resources, rules for approval, and explicit success criteria. Bind the contract to the requesting identity and to a versioned verification policy.
 - [ ] Extend the existing in-toto and DSSE format with typed claims and references to their evidence. Keep source identity and evidence coverage explicit. Sign receipts outside the agent and keep the verifier's trust configuration under independent control.
-- [ ] Return a verdict for each claim. Use **verified** when accepted evidence supports it, **failed** when evidence contradicts it or violates policy, and **unverified** when adequate evidence is unavailable. Make required unverified claims block a successful task verdict.
-- [ ] Use Python and Pydantic for the contract and verifier. Add a CLI command and a runnable fixture that checks a complete run offline.
+- [x] Return a verdict for each claim. Use **verified** when accepted evidence supports it, **failed** when evidence contradicts it or violates policy, and **unverified** when adequate evidence is unavailable. Make required unverified claims block a successful task verdict.
+- [x] Use Python and Pydantic for the contract and verifier. Add a CLI command and a runnable fixture that checks a complete run offline.
 
 **Acceptance test.** Accept a complete receipt for a known task. Reject a wrong run ID, a tampered contract, an untrusted signer, and evidence copied from another run. Mark missing evidence as unverified.
 
 ## Phase 2 — Independent model and MCP observation
 
+- [x] Add a tenant-scoped workload identity registry and gateway-side SPIFFE JWT-SVID resolution. Exercise expiry, identity substitution, audience binding, and tenant boundaries with component tests.
 - [ ] Build a gateway outside the agent. Give the gateway scoped credentials and enforce network access so the pilot agent can invoke tools only through it. Use the official MCP Python SDK for tool calls and OPA for policy decisions.
 - [ ] Check the tool server identity, tool name, schema version, and arguments before invoking the call. Record policy outcome and revision, argument and result digests, and any execution error. Keep credentials and sensitive raw payloads out of receipts and logs.
 - [ ] Add a self-hosted adapter using a pinned Qwen3-4B-Instruct-2507 model on vLLM and a hosted LLM adapter. Capture what each endpoint receives and returns. Treat a hosted provider's runtime and computation claims as unverified until the provider supplies evidence the verifier can validate.
