@@ -30,6 +30,7 @@ The offline CLI validates task contracts, signs portable observations, and repor
 - [x] Add a shared request and response observer for local vLLM and hosted Chat Completions endpoints. Bind the exact prompt to the task contract, pass the policy gate, and minimize receipt content. Exercise both endpoint profiles with transport fixtures.
 - [ ] Run the pinned Qwen reference deployment and approved hosted model against the same live task. Keep runtime and inference verdicts separate from endpoint observations.
 - [x] Verify reported Wardlattice CI outcomes with an independent GitHub read for the exact commit, expected check names, and registered check producers. Sign conclusive observations in the existing receipt format.
+- [x] Compose one approved MCP read, one model observation, and the independent exact-commit check in a reference CI workflow. Exercise success, false claims, and incomplete evidence offline.
 - [ ] Run the same Wardlattice CI question with a live model through one approved GitHub MCP tool and compare the response with the independent verifier.
 
 **Acceptance test.** Run the same PR task through the local and hosted model adapters. Reject a result tied to the wrong commit, a missing required check, or an unapproved tool call. Demonstrate that the reference agent cannot reach the GitHub tool directly.
