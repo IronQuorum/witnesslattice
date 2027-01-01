@@ -150,6 +150,10 @@ Configure `ReleaseAdmission` on the gateway to require matching, fresh runtime e
 
 Use `MountedReleaseObserver` to combine that control-plane image evidence with independently measured model manifests, instructions, and tool inventories. Configure the regular files that the trusted launcher mounts for the same deployment. The observer reads those bytes and leaves unavailable or unstable measurements unverified. The evidence covers the measured files and the configured pod's reported image. Connectors that need to prove the loaded model weights or applied instructions require separate runtime evidence.
 
+## Preserve shared context versions
+
+`ContextRevisionStore` lets a trusted gateway append bounded context payloads to an operator-held workspace for one exact task contract. A write identifies its prior version and payload digest. Each revision records its source digest, writer, and gateway decision reference. A read resolves the exact workspace, task, version, and digest. Keep the database inside the gateway boundary and authorize each caller before invoking the store.
+
 ## Trust model
 
 - A trusted observer should capture the artifacts and control the signing key independently of the AI process. The sample CLI signs the files it is given. Runtime capture and hardware-backed key custody are future integrations.
