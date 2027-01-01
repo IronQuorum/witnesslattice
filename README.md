@@ -130,7 +130,9 @@ Use a dedicated sandbox repository and separately scoped writer and reader crede
 
 An independently controlled `HandoffIssuer` issues signed grants to registered workloads. It binds each child to the exact root contract, parent receipt, sender, recipient, and expiry. A child can narrow its parent's allowed actions and destinations. The original approval requirement still applies.
 
-`HandoffVerifier` uses a pinned public key and the current identity registry. It checks the lineage and authenticated recipient before sending an action to the normal policy gateway. Store the original receipt bytes so a reviewer can verify the parent references. The component tests use synthetic identities. A2A transport, fleet limits, and live revocation remain subsequent work.
+`HandoffVerifier` uses a pinned public key and the current identity registry. It checks the lineage and authenticated recipient before sending an action to the normal policy gateway. Store the original receipt bytes so a reviewer can verify the parent references. The component tests use synthetic identities.
+
+Install `'.[a2a]'` to use `A2AHandoffStore` with A2A 1.0 messages. The message carries a receipt digest and route identifiers. The independently controlled gateway holds the signed grant chain and checks the expected context, fresh recipient credential, action scope, and current policy on each authorization. The reference store keeps pending routes in memory. A protected write still uses the gateway's approval and idempotency flow.
 
 ## Trust model
 
@@ -144,7 +146,7 @@ An independently controlled `HandoffIssuer` issues signed grants to registered w
 Run evidence uses an [in-toto Statement v1](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md) in a [DSSE envelope](https://github.com/dsse-lf/dsse/blob/master/protocol.md). The profile uses one Ed25519 signature, three ordered subjects named `input`, `model`, and `output`, and a witnesslattice AI-run predicate with the run ID.
 
 ```sh
-python -m pip install '.[identity,mcp,models,github,outcomes]'
+python -m pip install '.[identity,mcp,models,github,outcomes,a2a]'
 python -m unittest discover -s tests -v
 ```
 
