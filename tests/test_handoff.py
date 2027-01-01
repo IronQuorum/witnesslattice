@@ -7,6 +7,7 @@ from unittest.mock import create_autospec, patch
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from witnesslattice.a2a_handoff import EXTENSION_URI, A2AHandoffStore
 from witnesslattice.action import ActionRequest
 from witnesslattice.attestation import decode_envelope, verify_statement
 from witnesslattice.handoff import HandoffAction, HandoffDenied, HandoffIssuer, HandoffRoot, HandoffVerifier
@@ -165,3 +166,60 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(result.reason, "delegated_authority_expired")
         with self.assertRaisesRegex(HandoffDenied, "lifetime"):
             self.verifier.verify_chain(chain)
+
+    def test_a2a_message_carries_opaque_reference_and_checks_current_authority(self):
+        chain = self.chain()
+        store = A2AHandoffStore()
+        with self.assertRaisesRegex(HandoffDenied, "authenticated"):
+            store.create(self.verifier, chain, "checker-token", context_id="ticket-thread")
+        message = store.create(self.verifier, chain, "worker-token", context_id="ticket-thread")
+        wire = message.SerializeToString()
+        self.assertNotIn(self.action.resource.encode(), wire)
+        self.assertNotIn(self.by_id["checker"].spiffe_id.encode(), wire)
+        self.assertNotIn(b"worker-token", wire)
+        incoming = type(message).FromString(wire)
+        result = store.authorize(
+            self.verifier, self.gate, incoming, self.action, "checker-token", expected_context_id="ticket-thread",
+        )
+        self.assertTrue(result.permitted)
+        self.policy.evaluate.return_value = PolicyDecision(allow=False, policy_sha256=self.contract["policy_sha256"])
+        result = store.authorize(
+            self.verifier, self.gate, incoming, self.action, "checker-token", expected_context_id="ticket-thread",
+        )
+        self.assertFalse(result.permitted)
+        self.assertEqual(result.reason, "policy_denied")
+
+    def test_a2a_route_substitution_and_context_mismatch_are_denied(self):
+        store = A2AHandoffStore()
+        message = store.create(self.verifier, self.chain(), "worker-token", context_id="ticket-thread")
+        moved = type(message).FromString(message.SerializeToString())
+        moved.message_id = "another-message"
+        changed = type(message).FromString(message.SerializeToString())
+        changed.metadata.fields[EXTENSION_URI].struct_value.update({"receipt_sha256": "0" * 64})
+        for request, expected in (
+            (moved, "ticket-thread"), (changed, "ticket-thread"), (message, "another-thread"),
+        ):
+            with self.subTest(expected=expected), self.assertRaisesRegex(HandoffDenied, "recorded route"):
+                store.authorize(
+                    self.verifier, self.gate, request, self.action, "checker-token", expected_context_id=expected,
+                )
+        with self.assertRaisesRegex(HandoffDenied, "authenticated"):
+            store.authorize(
+                self.verifier, self.gate, message, self.action, "worker-token", expected_context_id="ticket-thread",
+            )
+        self.policy.evaluate.assert_not_called()
+
+    def test_a2a_retry_has_to_reverify_expiry_and_active_routes_are_not_evicted(self):
+        store = A2AHandoffStore(capacity=1)
+        chain = self.chain()
+        message = store.create(self.verifier, chain, "worker-token", context_id="ticket-thread")
+        with self.assertRaisesRegex(HandoffDenied, "storage"):
+            store.create(self.verifier, chain, "worker-token", context_id="second-thread")
+        self.clock.return_value = NOW + 30
+        with self.assertRaisesRegex(HandoffDenied, "recorded route"):
+            store.authorize(
+                self.verifier, self.gate, message, self.action, "checker-token", expected_context_id="ticket-thread",
+            )
+        self.policy.evaluate.assert_not_called()
+        next_grant = self.issuer.issue("lead", "lead-token", "checker", (self.read,), expires_at=NOW + 60)
+        self.assertTrue(store.create(self.verifier, (next_grant,), "lead-token", context_id="second-thread").message_id)
