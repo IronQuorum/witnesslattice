@@ -134,6 +134,8 @@ An independently controlled `HandoffIssuer` issues signed grants to registered w
 
 Install `'.[a2a]'` to use `A2AHandoffStore` with A2A 1.0 messages. The message carries a receipt digest and route identifiers. The independently controlled gateway holds the signed grant chain and checks the expected context, fresh recipient credential, action scope, and current policy on each authorization. The reference store keeps pending routes in memory. A protected write still uses the gateway's approval and idempotency flow.
 
+Use `FleetBudgetLedger` with an enforcement-mode gateway to cap the total authorized dispatch attempts and elapsed time across a run. Register the exact contract and limits from operator configuration before admitting root or delegated workers. Gateways on one node that use the same local ledger draw from one budget. Once a decision is charged, a failed or interrupted dispatch can still consume that charge. The charge records an authorization attempt. Destination evidence independently establishes execution.
+
 ## Trust model
 
 - A trusted observer should capture the artifacts and control the signing key independently of the AI process. The sample CLI signs the files it is given. Runtime capture and hardware-backed key custody are future integrations.
