@@ -51,6 +51,7 @@ class RuntimeReleaseObservation(ContractModel):
     collector: Identifier
     artifacts: ReleaseArtifacts
     observed_at: int = Field(gt=0)
+    source_evidence_sha256: SHA256 | None = None
 
 
 class ReleaseTarget(ContractModel):
