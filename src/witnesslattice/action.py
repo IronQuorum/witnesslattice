@@ -1,6 +1,8 @@
 """Exact actions evaluated by the independent gateway."""
 
-from .task_contract import ContractModel, Identifier
+from pydantic import Field
+
+from .task_contract import ContractModel, Identifier, SHA256
 
 
 class ActionRequest(ContractModel):
@@ -9,3 +11,9 @@ class ActionRequest(ContractModel):
     tool: Identifier
     operation: Identifier
     resource: Identifier
+
+
+class DelegatedAuthority(ContractModel):
+    receipt_sha256: SHA256
+    recipient_spiffe_id: Identifier
+    expires_at: int = Field(gt=0)

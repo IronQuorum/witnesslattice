@@ -1,0 +1,167 @@
+import hashlib
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import create_autospec, patch
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from witnesslattice.action import ActionRequest
+from witnesslattice.attestation import decode_envelope, verify_statement
+from witnesslattice.handoff import HandoffAction, HandoffDenied, HandoffIssuer, HandoffRoot, HandoffVerifier
+from witnesslattice.opa import OpaPolicy, PolicyDecision
+from witnesslattice.policy_gateway import PolicyGateway
+from witnesslattice.task_contract import load_contract_document
+from witnesslattice.workload_identity import WorkloadIdentityBroker, WorkloadIdentityError, WorkloadRegistry
+
+
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+NOW = 1_800_000_000
+DESTINATION = "review-service"
+
+
+class HandoffTests(unittest.TestCase):
+    def setUp(self):
+        files = tempfile.TemporaryDirectory()
+        self.addCleanup(files.cleanup)
+        self.contract_file = Path(files.name) / "contract.json"
+        self.contract = json.loads((EXAMPLES / "task-contract.json").read_bytes())
+        protected = dict(
+            self.contract["allowed_actions"][0], operation="approve-release", requires_approval=True,
+        )
+        self.contract["allowed_actions"].append(protected)
+        self.document = self.save_contract()
+        raw_registry = json.loads((EXAMPLES / "workload-registry.json").read_bytes())
+        template = raw_registry["workloads"][0]
+        raw_registry["workloads"] = [
+            dict(template, agent_id=name, spiffe_id=f"spiffe://demo.ironquorum.test/agents/{name}")
+            for name in ("lead", "worker", "checker")
+        ]
+        self.registry = WorkloadRegistry.model_validate(raw_registry)
+        self.by_id = {workload.agent_id: workload for workload in self.registry.workloads}
+        self.identity = create_autospec(WorkloadIdentityBroker, instance=True)
+        self.identity.authenticate.side_effect = self.authenticate
+        self.authority_key = Ed25519PrivateKey.generate()
+        self.root = HandoffRoot(agent_id="lead", authority_id="fixture-authority", expires_at=NOW + 300)
+        self.verifier = self.make_verifier(self.document)
+        self.issuer = HandoffIssuer(self.verifier, self.authority_key)
+        self.read, self.approval = (
+            HandoffAction(destination=DESTINATION, grant=grant) for grant in self.document.contract.allowed_actions
+        )
+        self.action = ActionRequest(
+            agent_id="checker", destination=DESTINATION, tool=self.read.grant.tool,
+            operation=self.read.grant.operation, resource=self.read.grant.resource,
+        )
+        clock = patch("witnesslattice.handoff.time.time", return_value=NOW)
+        self.clock = clock.start()
+        self.addCleanup(clock.stop)
+        self.policy = create_autospec(OpaPolicy, instance=True)
+        self.policy.evaluate.return_value = PolicyDecision(
+            allow=True, policy_sha256=self.contract["policy_sha256"],
+        )
+        self.gateway_key = Ed25519PrivateKey.generate()
+        self.records = []
+        self.gate = PolicyGateway(
+            self.identity, self.policy, self.gateway_key, self.records.append, mode="enforce",
+        )
+
+    def save_contract(self):
+        self.contract_file.write_text(json.dumps(self.contract), encoding="utf-8")
+        return load_contract_document(self.contract_file)
+
+    def make_verifier(self, document, registry=None):
+        return HandoffVerifier(
+            document, self.root, registry or self.registry, self.identity, self.authority_key.public_key(),
+        )
+
+    def authenticate(self, tenant, agent_id, token):
+        workload = self.by_id.get(agent_id)
+        if workload is None or workload.tenant != tenant or token != f"{agent_id}-token":
+            raise WorkloadIdentityError("invalid fixture identity")
+        return workload
+
+    def chain(self):
+        parent = self.issuer.issue("lead", "lead-token", "worker", (self.read, self.approval), expires_at=NOW + 60)
+        child = self.issuer.issue(
+            "worker", "worker-token", "checker", (self.read,), expires_at=NOW + 30, parent_receipts=(parent,),
+        )
+        return parent, child
+
+    def test_child_receipt_binds_scope_and_policy_decision(self):
+        parent, child = self.chain()
+        grant = self.verifier.verify_chain((parent, child))
+        self.assertEqual(grant.actions, (self.read,))
+        self.assertEqual(grant.parent_sha256, hashlib.sha256(parent).hexdigest())
+        self.assertEqual(grant.recipient_spiffe_id, self.by_id["checker"].spiffe_id)
+        result = self.verifier.authorize_action(self.gate, (parent, child), self.action, "checker-token")
+        self.assertTrue(result.permitted)
+        self.assertEqual(self.records, [result.receipt])
+        predicate = verify_statement(decode_envelope(result.receipt), self.gateway_key.public_key())["predicate"]
+        self.assertEqual(predicate["handoff_sha256"], hashlib.sha256(child).hexdigest())
+        self.assertEqual(predicate["authenticated_workload"], grant.recipient_spiffe_id)
+        self.assertNotIn("checker-token", str(predicate))
+
+    def test_parent_binding_and_current_workload_scope_are_required(self):
+        parent, child = self.chain()
+        other_parent = self.chain()[0]
+        for broken in ((child,), (other_parent, child), (parent, child[:-3])):
+            with self.subTest(lengths=tuple(map(len, broken))), self.assertRaises(HandoffDenied):
+                self.verifier.verify_chain(broken)
+        self.contract["run_id"] = "another-review"
+        with self.assertRaisesRegex(HandoffDenied, "different task contract"):
+            self.make_verifier(self.save_contract()).verify_chain((parent, child))
+        narrowed = self.by_id["worker"].model_copy(update={"destinations": ()})
+        registry = self.registry.model_copy(update={"workloads": (self.by_id["lead"], narrowed, self.by_id["checker"])})
+        with self.assertRaisesRegex(HandoffDenied, "approved action"):
+            self.make_verifier(self.document, registry).verify_chain((parent, child))
+
+    def test_rejects_expanded_scope_and_weakened_approval(self):
+        parent = self.issuer.issue("lead", "lead-token", "worker", (self.read,), expires_at=NOW + 60)
+        weakened = HandoffAction(destination=DESTINATION, grant=self.approval.grant.model_copy(
+            update={"requires_approval": False},
+        ))
+        with self.assertRaisesRegex(HandoffDenied, "approval scope"):
+            self.issuer.issue("lead", "lead-token", "worker", (weakened,), expires_at=NOW + 30)
+        with self.assertRaisesRegex(HandoffDenied, "approval scope"):
+            self.issuer.issue(
+                "worker", "worker-token", "checker", (self.approval,), expires_at=NOW + 30, parent_receipts=(parent,),
+            )
+        with self.assertRaisesRegex(HandoffDenied, "lifetime"):
+            self.issuer.issue(
+                "worker", "worker-token", "checker", (self.read,), expires_at=NOW + 61, parent_receipts=(parent,),
+            )
+
+    def test_handoff_does_not_replace_required_approval(self):
+        receipt = self.issuer.issue("lead", "lead-token", "checker", (self.approval,), expires_at=NOW + 60)
+        action = self.action.model_copy(update={"operation": self.approval.grant.operation})
+        decision = self.verifier.authorize_action(self.gate, (receipt,), action, "checker-token")
+        self.assertFalse(decision.permitted)
+        self.assertEqual(decision.reason, "approval_required")
+        self.policy.evaluate.assert_not_called()
+
+    def test_identity_substitution_or_outside_action_never_reaches_policy(self):
+        chain = self.chain()
+        with self.assertRaisesRegex(HandoffDenied, "authenticated"):
+            self.verifier.authorize_action(self.gate, chain, self.action, "worker-token")
+        with self.assertRaisesRegex(HandoffDenied, "active handoff"):
+            worker = self.action.model_copy(update={"agent_id": "worker"})
+            self.verifier.authorize_action(self.gate, chain, worker, "worker-token")
+        with self.assertRaisesRegex(HandoffDenied, "handoff scope"):
+            extra = self.action.model_copy(update={"operation": self.approval.grant.operation})
+            self.verifier.authorize_action(self.gate, chain, extra, "checker-token")
+        self.policy.evaluate.assert_not_called()
+
+    def test_expiry_while_opa_is_evaluating_cannot_return_permission(self):
+        chain = self.chain()
+
+        def elapsed(_request):
+            self.clock.return_value = NOW + 30
+            return self.policy.evaluate.return_value
+
+        self.policy.evaluate.side_effect = elapsed
+        result = self.verifier.authorize_action(self.gate, chain, self.action, "checker-token")
+        self.assertFalse(result.permitted)
+        self.assertEqual(result.reason, "delegated_authority_expired")
+        with self.assertRaisesRegex(HandoffDenied, "lifetime"):
+            self.verifier.verify_chain(chain)

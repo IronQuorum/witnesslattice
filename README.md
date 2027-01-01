@@ -126,6 +126,12 @@ Bind the sandbox profile to an exact tenant, destination, ticket, and set of app
 
 Use a dedicated sandbox repository and separately scoped writer and reader credentials. The draft workflow exercises a fixture with split roles. A lost response triggers readback without an automatic second create request. GitHub accepts a ref for draft creation, so a concurrent branch move can occur between the preflight and creation. The verifier reports a conflicting draft and leaves downstream changes pending.
 
+## Verify delegated task authority
+
+An independently controlled `HandoffIssuer` issues signed grants to registered workloads. It binds each child to the exact root contract, parent receipt, sender, recipient, and expiry. A child can narrow its parent's allowed actions and destinations. The original approval requirement still applies.
+
+`HandoffVerifier` uses a pinned public key and the current identity registry. It checks the lineage and authenticated recipient before sending an action to the normal policy gateway. Store the original receipt bytes so a reviewer can verify the parent references. The component tests use synthetic identities. A2A transport, fleet limits, and live revocation remain subsequent work.
+
 ## Trust model
 
 - A trusted observer should capture the artifacts and control the signing key independently of the AI process. The sample CLI signs the files it is given. Runtime capture and hardware-backed key custody are future integrations.
