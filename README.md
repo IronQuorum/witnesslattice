@@ -95,6 +95,17 @@ To sign the observed outcome, supply `--contract`, `--private-key`, and `--attes
 
 `CiWorkflow` integrates this verifier with one approved MCP read and one observed model call. The gate authorizes the actions under the same contract. The workflow gives the model the structured tool observation and compares both claims with a separate GitHub read. Its offline test covers the full decision path with synthetic endpoints. Running the pilot live requires an approved MCP server and model endpoint, independent credentials, and deployed gateway controls.
 
+## Independently read back a ticket outcome
+
+Install `'.[outcomes]'` and configure a verifier-owned Jira read-only service account. A `witnesslattice.jira-readback/v1` profile specifies the tenant, the trusted source name, the approved HTTPS site, and exact ticket resources such as `ticket:SUP-101`. Provide the account through `WITNESSLATTICE_JIRA_EMAIL` and `WITNESSLATTICE_JIRA_TOKEN` in the verifier process.
+
+```sh
+witnesslattice verify-ticket-outcomes --contract task.json --profile readback-profile.json \
+  --private-key verifier-key.pem --attestation ticket-observation.json
+```
+
+Write explicit status or assignee criteria in the task contract. The reader fetches only those supported fields, confirms the ticket identity, and signs conclusive observed values under the configured source. A trusted conflicting value fails the criterion. Stale, unavailable, and missing values stay unverified. Handle signed values according to the customer's retention policy.
+
 ## Trust model
 
 - A trusted observer should capture the artifacts and control the signing key independently of the AI process. The sample CLI signs the files it is given. Runtime capture and hardware-backed key custody are future integrations.

@@ -67,6 +67,12 @@ def _parser() -> argparse.ArgumentParser:
     ci.add_argument("--contract", type=Path)
     ci.add_argument("--private-key", type=Path)
     ci.add_argument("--attestation", type=Path)
+
+    ticket = commands.add_parser("verify-ticket-outcomes", help="Verify task outcomes through independent Jira readback")
+    ticket.add_argument("--contract", type=Path, required=True)
+    ticket.add_argument("--profile", type=Path, required=True)
+    ticket.add_argument("--private-key", type=Path, required=True)
+    ticket.add_argument("--attestation", type=Path, required=True)
     return parser
 
 
@@ -137,6 +143,29 @@ def _verify_ci_command(args: argparse.Namespace) -> int:
     return 0 if result.verdict == "verified" else 1
 
 
+def _verify_ticket_outcomes_command(args: argparse.Namespace) -> int:
+    try:
+        from .github_checks import parse_ci_document, read_ci_document
+        from .jira_readback import JiraReadback, JiraReadbackProfile
+        from .outcome_readback import TrustedReader, verify_outcomes
+    except ModuleNotFoundError as error:
+        if error.name != "httpx":
+            raise
+        raise ValueError("Install witnesslattice with the outcomes extra") from None
+
+    profile = JiraReadbackProfile.model_validate(parse_ci_document(read_ci_document(args.profile)))
+    reader = JiraReadback(
+        profile, os.environ.get("WITNESSLATTICE_JIRA_EMAIL", ""), os.environ.get("WITNESSLATTICE_JIRA_TOKEN", ""),
+    )
+    report = verify_outcomes(
+        load_contract_document(args.contract), {profile.source: TrustedReader(reader, _private_key(args.private_key))},
+    )
+    if receipt := report.receipts.get(profile.source):
+        _write_receipt(args.attestation, receipt)
+    print(json.dumps({"claims": [asdict(verdict) for verdict in report.verdicts]}))
+    return 0 if all(verdict.verdict == "verified" for verdict in report.verdicts) else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
@@ -168,6 +197,9 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "verify-ci":
             return _verify_ci_command(args)
+
+        if args.command == "verify-ticket-outcomes":
+            return _verify_ticket_outcomes_command(args)
 
         if args.command == "validate-workload-registry":
             try:
