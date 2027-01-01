@@ -13,6 +13,7 @@ from .approval import ApprovalDenied, OperationApproval, verify_approval
 from .attestation import STATEMENT_TYPE, sign_statement
 from .fleet_budget import FleetBudgetLedger, FleetBudgetUnavailable
 from .opa import OpaPolicy, PolicyUnavailable
+from .release_integrity import ReleaseAdmission
 from .task_contract import ContractDocument
 from .workload_identity import Workload, WorkloadIdentityBroker, WorkloadIdentityError
 
@@ -47,6 +48,7 @@ class PolicyGateway:
         mode: Mode = "observe",
         approval_keys: Mapping[tuple[str, str], Ed25519PublicKey] | None = None,
         fleet_budget: FleetBudgetLedger | None = None,
+        release_admission: ReleaseAdmission | None = None,
     ):
         if mode not in ("observe", "enforce"):
             raise ValueError("Gateway mode must be observe or enforce")
@@ -57,6 +59,7 @@ class PolicyGateway:
         self._mode = mode
         self._approval_keys = dict(approval_keys or {})
         self._fleet_budget = fleet_budget
+        self._release_admission = release_admission
 
     def _evaluate(
         self, document: ContractDocument, action: ActionRequest, workload: Workload,
@@ -116,9 +119,19 @@ class PolicyGateway:
 
         approval = decision.approval
         decision_id = str(uuid4())
+        release = None
+        if self._release_admission is not None and decision.allowed and workload_id is not None:
+            release = self._release_admission.check(
+                contract.tenant, action.agent_id, workload_id, as_of=int(time.time()),
+            )
+            if not release.permitted:
+                decision = _PolicyCheck(False, release.reason, decision.revision, approval)
+
         charge = None
         if self._fleet_budget is not None and decision.allowed and self._mode == "enforce" and workload_id is not None:
             authority_deadlines = [item.expires_at for item in (approval, delegation) if item is not None]
+            if release is not None and release.valid_until is not None:
+                authority_deadlines.append(release.valid_until)
             try:
                 charge = self._fleet_budget.charge(
                     document, decision_id, workload_id, handoff_sha256=delegation.receipt_sha256 if delegation else None,
@@ -135,6 +148,8 @@ class PolicyGateway:
             decision = _PolicyCheck(False, "delegated_authority_expired", decision.revision, decision.approval)
         if decision.allowed and approval is not None and approval.expires_at <= decided_at:
             decision = _PolicyCheck(False, "approval_expired", decision.revision, approval)
+        if release is not None and release.valid_until is not None and release.valid_until <= decided_at:
+            decision = _PolicyCheck(False, "runtime_release_evidence_expired", decision.revision, approval)
         if charge is not None and charge.expires_at is not None and charge.permitted and charge.expires_at <= decided_at:
             decision = _PolicyCheck(False, "fleet_time_limit", decision.revision, approval)
         permitted = decision.allowed and self._mode == "enforce"
@@ -155,6 +170,7 @@ class PolicyGateway:
                 "approved_arguments_sha256": approval.arguments_sha256 if approval is not None else None,
                 **({"handoff_sha256": delegation.receipt_sha256} if delegation is not None else {}),
                 **({"fleet_charge": asdict(charge)} if charge is not None else {}),
+                **({"release_evidence": asdict(release)} if release is not None else {}),
                 "mode": self._mode,
                 "policy_allowed": decision.allowed,
                 "permitted": permitted,

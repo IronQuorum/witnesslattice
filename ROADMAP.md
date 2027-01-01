@@ -48,6 +48,7 @@ The offline CLI validates task contracts, signs portable observations, and repor
 - [x] Reconcile fleet charges with signed gateway decisions. Accept duplicate and out-of-order receipts, distinguish missing and contradictory evidence, and surface signed permission without a matching charge.
 - [x] Review the original handoff lineage for charged worker permissions at their recorded authorization time. Surface missing parents, unscoped workers, and grant contradictions.
 - [x] Compare a deployment's observed image, model manifest, instruction bundle, and tools against an approved active release using separate signing roles. Report observed drift and missing evidence independently.
+- [x] Require fresh, matching release evidence at the policy gateway for enrolled workloads. Refuse missing enrollments and record the exact release evidence used for each decision.
 - [ ] Add deterministic criteria for structured outputs, cited facts, and observable state changes. Verify claims against an authoritative source with credentials independent of the agent and the tool that performed the change.
 - [ ] Add a sandbox support-ticket workflow. Authorize a specific queue change, record the MCP call, then independently read the ticket's state and compare it with the approved request. Use an idempotency control for retries and require human approval for writes outside preapproved scope.
 - [ ] For open-ended work, report the individual claims checked and send ambiguous or subjective criteria for human review. Preserve the outcome of that review in the run evidence.

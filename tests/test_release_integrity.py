@@ -1,10 +1,20 @@
+import hashlib
 import unittest
+from pathlib import Path
+from unittest.mock import Mock, create_autospec, patch
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from witnesslattice.action import ActionRequest
+from witnesslattice.attestation import decode_envelope, verify_statement
+from witnesslattice.fleet_budget import FleetBudgetLedger, FleetCharge
+from witnesslattice.opa import OpaPolicy, PolicyDecision
+from witnesslattice.policy_gateway import PolicyGateway
 from witnesslattice.release_integrity import (
     ApprovedRelease,
+    ReleaseAdmission,
     ReleaseArtifacts,
+    ReleaseEnrollment,
     ReleaseScope,
     ReleaseTarget,
     ReleaseVerifier,
@@ -12,9 +22,12 @@ from witnesslattice.release_integrity import (
     sign_approved_release,
     sign_runtime_release,
 )
+from witnesslattice.task_contract import load_contract_document
+from witnesslattice.workload_identity import WorkloadIdentityBroker, load_registry
 
 
 NOW = 1_800_000_000
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
 
 class ReleaseIntegrityTests(unittest.TestCase):
@@ -94,3 +107,61 @@ class ReleaseIntegrityTests(unittest.TestCase):
                 self.assertEqual(self.review(observation=stale).reason, "runtime_observation_outside_review_window")
         expired = self.baseline.model_copy(update={"expires_at": NOW})
         self.assertEqual(self.review(baseline=expired).reason, "release_approval_inactive")
+
+    def gateway(self, admission, budget=None):
+        identity = create_autospec(WorkloadIdentityBroker, instance=True)
+        identity.authenticate.return_value = load_registry(EXAMPLES / "workload-registry.json").workloads[0]
+        document = load_contract_document(EXAMPLES / "task-contract.json")
+        opa = create_autospec(OpaPolicy, instance=True)
+        opa.evaluate.return_value = PolicyDecision(allow=True, policy_sha256=document.contract.policy_sha256)
+        signing_key = Ed25519PrivateKey.generate()
+        gateway = PolicyGateway(
+            identity, opa, signing_key, lambda receipt: None,
+            mode="enforce", release_admission=admission, fleet_budget=budget,
+        )
+        grant = document.contract.allowed_actions[0]
+        action = ActionRequest(
+            agent_id=self.scope.agent_id, destination="review-service", tool=grant.tool,
+            operation=grant.operation, resource=grant.resource,
+        )
+        return gateway, document, action, signing_key
+
+    def test_gateway_requires_independent_enrollment_and_current_measurements(self):
+        baseline = sign_approved_release(self.baseline, self.approver)
+        observation = sign_runtime_release(self.observation, self.collector)
+        source = Mock(return_value=(baseline, observation))
+        gateway, document, action, signing_key = self.gateway(ReleaseAdmission((ReleaseEnrollment(self.verifier, source),)))
+        with patch("witnesslattice.policy_gateway.time.time", return_value=NOW):
+            allowed = gateway.authorize(document, action, "fixture-token")
+            self.assertTrue(allowed.permitted)
+            predicate = verify_statement(decode_envelope(allowed.receipt), signing_key.public_key())["predicate"]
+            self.assertEqual(predicate["release_evidence"]["approval_sha256"], hashlib.sha256(baseline).hexdigest())
+            self.assertEqual(predicate["release_evidence"]["observation_sha256"], hashlib.sha256(observation).hexdigest())
+            new_artifacts = self.observation.artifacts.model_copy(update={"tool_inventory_sha256": "9" * 64})
+            drifted = self.observation.model_copy(update={"artifacts": new_artifacts})
+            source.return_value = baseline, sign_runtime_release(drifted, self.collector)
+            denied = gateway.authorize(document, action, "fixture-token")
+            self.assertFalse(denied.permitted)
+            self.assertEqual(denied.reason, "runtime_artifact_drift")
+            source.side_effect = OSError("collector unavailable")
+            self.assertEqual(gateway.authorize(document, action, "fixture-token").reason, "release_evidence_unavailable")
+            unknown, _, _, _ = self.gateway(ReleaseAdmission(()))
+            self.assertEqual(unknown.authorize(document, action, "fixture-token").reason, "release_enrollment_missing")
+
+    def test_release_evidence_cannot_expire_during_a_budget_reservation_and_allow_dispatch(self):
+        target = self.target.model_copy(update={"maximum_observation_age": 5})
+        verifier = ReleaseVerifier(target, self.approver.public_key(), self.collector.public_key())
+        source = Mock(return_value=(
+            sign_approved_release(self.baseline, self.approver), sign_runtime_release(self.observation, self.collector),
+        ))
+        budget = create_autospec(FleetBudgetLedger, instance=True)
+        gateway, document, action, _ = self.gateway(ReleaseAdmission((ReleaseEnrollment(verifier, source),)), budget)
+        with patch("witnesslattice.policy_gateway.time.time", return_value=NOW) as clock:
+            def wait_for_storage(*args, **kwargs):
+                self.assertEqual(kwargs["authority_expires_at"], NOW + 1)
+                clock.return_value = NOW + 1
+                return FleetCharge(True, "fleet_action_charged", 1, NOW + 60)
+            budget.charge.side_effect = wait_for_storage
+            result = gateway.authorize(document, action, "fixture-token")
+        self.assertFalse(result.permitted)
+        self.assertEqual(result.reason, "runtime_release_evidence_expired")
