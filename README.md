@@ -136,6 +136,8 @@ Install `'.[a2a]'` to use `A2AHandoffStore` with A2A 1.0 messages. The message c
 
 Use `FleetBudgetLedger` with an enforcement-mode gateway to cap the total authorized dispatch attempts and elapsed time across a run. Register the exact contract and limits from operator configuration before admitting root or delegated workers. Gateways on one node that use the same local ledger draw from one budget. Once a decision is charged, a failed or interrupted dispatch can still consume that charge. The charge records an authorization attempt. Destination evidence independently establishes execution.
 
+To review budget coverage, take the ledger's `snapshot` for the exact contract and pass it to `reconcile_fleet_budget` with the signed decisions and a pinned gateway verification key. The review joins decisions by ID, tolerates reordered and repeated delivery, and surfaces a missing receipt or a signed permission with no corresponding charge. Audit running or recently completed work again after delayed receipts arrive.
+
 ## Trust model
 
 - A trusted observer should capture the artifacts and control the signing key independently of the AI process. The sample CLI signs the files it is given. Runtime capture and hardware-backed key custody are future integrations.

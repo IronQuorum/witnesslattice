@@ -4,6 +4,7 @@ import math
 import sqlite3
 import time
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -13,12 +14,15 @@ from .sqlite_ledger import ensure_database, write_transaction
 from .task_contract import ContractDocument, ContractModel
 
 
+MAX_FLEET_ACTIONS = 50_000
+
+
 class FleetBudgetUnavailable(ValueError):
     """A gateway could not durably charge an action to its run."""
 
 
 class FleetLimits(ContractModel):
-    max_actions: int = Field(ge=1, le=50_000)
+    max_actions: int = Field(ge=1, le=MAX_FLEET_ACTIONS)
     max_seconds: int = Field(ge=1, le=86_400)
 
 
@@ -28,6 +32,26 @@ class FleetCharge:
     reason: str
     remaining_actions: int | None = None
     expires_at: float | None = None
+
+
+@dataclass(frozen=True)
+class FleetDispatch:
+    decision_id: str
+    ordinal: int
+    workload: str
+    handoff_sha256: str | None
+    charged_at: float
+
+
+@dataclass(frozen=True)
+class FleetBudgetSnapshot:
+    tenant: str
+    run_id: str
+    contract_sha256: str
+    action_limit: int
+    actions_charged: int
+    expires_at: float
+    dispatches: tuple[FleetDispatch, ...]
 
 
 class FleetBudgetLedger:
@@ -67,6 +91,37 @@ class FleetBudgetLedger:
                 )
                 """
             )
+
+    def snapshot(self, document: ContractDocument) -> FleetBudgetSnapshot:
+        """Read the budget and all charge references for the exact root contract."""
+        tenant, run_id = document.contract.tenant, document.contract.run_id
+        try:
+            with closing(sqlite3.connect(self._database, timeout=5.0)) as connection:
+                connection.row_factory = sqlite3.Row
+                rows = connection.execute(
+                    """
+                    SELECT runs.max_actions, runs.actions_charged, runs.started_at + runs.max_seconds AS expires_at,
+                           charges.decision_id, charges.ordinal, charges.workload, charges.handoff_sha256,
+                           charges.charged_at
+                    FROM fleet_runs AS runs
+                    LEFT JOIN fleet_dispatches AS charges ON runs.tenant = charges.tenant AND runs.run_id = charges.run_id
+                    WHERE runs.tenant = ? AND runs.run_id = ? AND runs.contract_sha256 = ?
+                    ORDER BY charges.ordinal
+                    """,
+                    (tenant, run_id, document.sha256),
+                ).fetchall()
+        except sqlite3.Error:
+            raise FleetBudgetUnavailable("Fleet budget storage could not read the run") from None
+        if not rows:
+            raise FleetBudgetUnavailable("Fleet budget is missing for the exact contract")
+        charges = tuple(
+            FleetDispatch(row["decision_id"], row["ordinal"], row["workload"], row["handoff_sha256"], row["charged_at"])
+            for row in rows if row["decision_id"] is not None
+        )
+        run = rows[0]
+        return FleetBudgetSnapshot(
+            tenant, run_id, document.sha256, run["max_actions"], run["actions_charged"], run["expires_at"], charges,
+        )
 
     def register_run(self, document: ContractDocument, limits: FleetLimits) -> None:
         """Register operator-approved limits without resetting an existing run."""

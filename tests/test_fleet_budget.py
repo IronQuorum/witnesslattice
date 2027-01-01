@@ -30,11 +30,15 @@ class FleetBudgetTests(unittest.TestCase):
     def test_parallel_fanout_cannot_overspend_and_restart_keeps_charges(self):
         self.limits = FleetLimits(max_actions=833, max_seconds=60)
         self.ledger.register_run(self.document, self.limits)
+        self.assertEqual(self.ledger.snapshot(self.document).dispatches, ())
         with ThreadPoolExecutor(max_workers=12) as pool:
             results = tuple(pool.map(self._worker, range(1700)))
         allowed = [item.remaining_actions for item in results if item.permitted]
         self.assertEqual(sorted(allowed), list(range(833)))
         self.assertEqual({item.reason for item in results if not item.permitted}, {"fleet_action_limit"})
+        snapshot = self.ledger.snapshot(self.document)
+        self.assertEqual(snapshot.actions_charged, 833)
+        self.assertEqual([item.ordinal for item in snapshot.dispatches], list(range(1, 834)))
         reopened = FleetBudgetLedger(self.database, clock=self.clock)
         reopened.register_run(self.document, self.limits)
         self.assertEqual(reopened.charge(self.document, "later-request", "fixture-agent").reason, "fleet_action_limit")
