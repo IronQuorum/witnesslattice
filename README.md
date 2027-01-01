@@ -144,7 +144,7 @@ Supply a `HandoffArchive` with the original signed grant receipts and the indepe
 
 An operator can sign an `ApprovedRelease` that pins the runtime image, model manifest, instruction bundle, and tool inventory for a registered deployment. An independently administered observer signs the digests it can inspect. `ReleaseVerifier` checks the expected active release and both pinned keys, detects artifact drift, and reports unavailable or stale runtime evidence.
 
-The reference tests simulate the deployment observation. A live collector and gateway admission based on the review are tracked separately.
+Configure `ReleaseAdmission` on the gateway to require matching, fresh runtime evidence before returning permission. Bind each enrollment to the gateway's authenticated workload and a credentialed evidence reader controlled by the operator. The gateway includes the exact approval and observation receipt digests in its signed decision. A deployed runtime collector remains separate from the reference fixture.
 
 ## Trust model
 
