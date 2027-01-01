@@ -148,6 +148,8 @@ Configure `ReleaseAdmission` on the gateway to require matching, fresh runtime e
 
 `KubernetesPodObserver` uses the `outcomes` extra to read the runtime image reported for one configured pod UID, service account, and running container. Give its separate Kubernetes account `get` permission on the named pod. Sign the observation from the collector's boundary with `sign_runtime_release`. The observation covers control-plane status and its API response digest. Model, instructions, and tool measurements remain unverified until independently observed. [Kubernetes Pod status](https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/#PodStatus) · [Kubernetes resource-scoped RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-resources)
 
+Use `MountedReleaseObserver` to combine that control-plane image evidence with independently measured model manifests, instructions, and tool inventories. Configure the regular files that the trusted launcher mounts for the same deployment. The observer reads those bytes and leaves unavailable or unstable measurements unverified. The evidence covers the measured files and the configured pod's reported image. Connectors that need to prove the loaded model weights or applied instructions require separate runtime evidence.
+
 ## Trust model
 
 - A trusted observer should capture the artifacts and control the signing key independently of the AI process. The sample CLI signs the files it is given. Runtime capture and hardware-backed key custody are future integrations.
