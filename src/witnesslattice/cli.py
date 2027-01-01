@@ -73,6 +73,16 @@ def _parser() -> argparse.ArgumentParser:
     ticket.add_argument("--profile", type=Path, required=True)
     ticket.add_argument("--private-key", type=Path, required=True)
     ticket.add_argument("--attestation", type=Path, required=True)
+
+    approval = commands.add_parser("sign-approval", help="Sign an approval for one exact task action")
+    approval.add_argument("--contract", type=Path, required=True)
+    approval.add_argument("--action", type=Path, required=True)
+    approval.add_argument("--arguments", type=Path, required=True)
+    approval.add_argument("--approval-id", required=True)
+    approval.add_argument("--approver", required=True)
+    approval.add_argument("--expires-at", type=int, required=True)
+    approval.add_argument("--private-key", type=Path, required=True)
+    approval.add_argument("--attestation", type=Path, required=True)
     return parser
 
 
@@ -166,6 +176,25 @@ def _verify_ticket_outcomes_command(args: argparse.Namespace) -> int:
     return 0 if all(verdict.verdict == "verified" for verdict in report.verdicts) else 1
 
 
+def _sign_approval_command(args: argparse.Namespace) -> int:
+    from .action import ActionRequest
+    from .approval import sign_approval
+    from .json_fields import unique_fields
+
+    action_bytes = _read_receipt(args.action)
+    if len(action_bytes) > MAX_ENVELOPE_BYTES:
+        raise ValueError("Action document is too large")
+    action = ActionRequest.model_validate(json.loads(action_bytes.decode(), object_pairs_hook=unique_fields))
+    receipt = sign_approval(
+        load_contract_document(args.contract), action, _read_receipt(args.arguments),
+        approval_id=args.approval_id, approver=args.approver, expires_at=args.expires_at,
+        private_key=_private_key(args.private_key),
+    )
+    _write_receipt(args.attestation, receipt)
+    print("Signed approval for the exact action and argument bytes.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
@@ -200,6 +229,9 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "verify-ticket-outcomes":
             return _verify_ticket_outcomes_command(args)
+
+        if args.command == "sign-approval":
+            return _sign_approval_command(args)
 
         if args.command == "validate-workload-registry":
             try:
