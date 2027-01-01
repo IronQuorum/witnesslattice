@@ -21,6 +21,7 @@ from .task_contract import ContractDocument, ContractModel, Identifier
 
 MODEL_PREDICATE_TYPE = "https://github.com/IronQuorum/witnesslattice/predicate/model-observation/v1"
 MAX_PROMPT_BYTES = 32 * 1024
+MAX_CONTEXT_BYTES = 8 * 1024
 MAX_MODEL_RESPONSE_BYTES = 256 * 1024
 MAX_COMPLETION_TOKENS = 512
 
@@ -125,13 +126,16 @@ class ModelObserver:
             return status, None
 
     def invoke(
-        self, document: ContractDocument, action: ActionRequest, agent_token: str, prompt: str,
+        self, document: ContractDocument, action: ActionRequest, agent_token: str, prompt: str, *,
+        context: str | None = None,
     ) -> ModelObservation:
         contract = document.contract
         profile = self._profile
         prompt_bytes = prompt.encode("utf-8")
+        context_bytes = context.encode("utf-8") if context is not None else b""
         if (
             not prompt_bytes or len(prompt_bytes) > MAX_PROMPT_BYTES or _sha256(prompt_bytes) != contract.request_sha256
+            or len(context_bytes) > MAX_CONTEXT_BYTES
             or contract.tenant != profile.tenant or action.destination != profile.destination
             or (action.tool, action.operation, action.resource) != ("model", "complete", profile.resource)
         ):
@@ -140,8 +144,11 @@ class ModelObserver:
         if not permission.permitted:
             raise ModelCallDenied("Independent gateway refused the model request")
 
+        messages = [{"role": "user", "content": prompt}]
+        if context:
+            messages.append({"role": "user", "content": context})
         body = json.dumps({
-            "model": profile.model, "messages": [{"role": "user", "content": prompt}],
+            "model": profile.model, "messages": messages,
             "stream": False, "max_completion_tokens": MAX_COMPLETION_TOKENS,
         }, separators=(",", ":")).encode("utf-8")
         http_status, response = self._complete(body)
@@ -164,6 +171,7 @@ class ModelObserver:
                 "configured_revision": profile.configured_revision,
                 "reported_model": reported_model,
                 "prompt_sha256": contract.request_sha256,
+                "context_sha256": _sha256(context_bytes) if context is not None else None,
                 "request_sha256": _sha256(body),
                 "response_sha256": _sha256(response) if response is not None else None,
                 "policy_decision_sha256": _sha256(permission.receipt),

@@ -202,6 +202,8 @@ def read_ci_document(path: Path) -> bytes:
 
 
 def parse_ci_document(payload: bytes) -> object:
+    if len(payload) > MAX_REVIEW_BYTES:
+        raise ValueError("CI review document is too large")
     try:
         return json.loads(payload.decode("utf-8"), object_pairs_hook=unique_fields)
     except (UnicodeError, RecursionError, json.JSONDecodeError) as error:

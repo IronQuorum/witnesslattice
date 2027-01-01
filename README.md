@@ -91,7 +91,9 @@ witnesslattice verify-ci --review examples/wardlattice-ci-review.json --claim ex
 
 The verifier reads the PR head and check runs from GitHub. It requires complete evidence for the exact commit, check name, and producer before treating the check as passed. The verdict describes whether the claim agrees with GitHub. The `checks_passed` field separately reports the observed check outcome. Supply a separately administered read-only credential through `WITNESSLATTICE_GITHUB_TOKEN` when required.
 
-To sign the observed outcome, supply `--contract`, `--private-key`, and `--attestation`. The contract request digest must match the exact review file bytes and contain the GitHub `required_checks_passed` criterion for that pull request. A missing or ambiguous observation stays unverified. The live model-through-MCP demonstration remains an integration milestone.
+To sign the observed outcome, supply `--contract`, `--private-key`, and `--attestation`. The contract request digest must match the exact review file bytes and contain the GitHub `required_checks_passed` criterion for that pull request. A missing or ambiguous observation stays unverified.
+
+`CiWorkflow` integrates this verifier with one approved MCP read and one observed model call. The gate authorizes the actions under the same contract. The workflow gives the model the structured tool observation and compares both claims with a separate GitHub read. Its offline test covers the full decision path with synthetic endpoints. Running the pilot live requires an approved MCP server and model endpoint, independent credentials, and deployed gateway controls.
 
 ## Trust model
 
