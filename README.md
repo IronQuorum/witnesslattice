@@ -120,6 +120,12 @@ Use `OperationLedger` in the protected dispatcher after authorization. It reserv
 
 Bind the sandbox profile to an exact tenant, destination, ticket, and set of approved queues. Use separate gateway-managed credentials for `SandboxTicketWriter` and `SandboxTicketReader`. A missing acknowledgement triggers readback before any retry. The reference endpoint must report absence explicitly and return the stored intent digest for an operation it already observed. The customer Jira adapter supports live reads independently of this reference write interface.
 
+## Open and verify an approved draft PR
+
+`ProtectedDraftWorkflow` accepts an approved ticket, an existing head branch and exact commit, a base branch, and required check producers. It preflights the head with a separate reader before opening one draft. The read-only verifier then checks the stamped operation, author, branches, exact head, and CI. It reports the observed draft and check verdict separately.
+
+Use a dedicated sandbox repository and separately scoped writer and reader credentials. The draft workflow exercises a fixture with split roles. A lost response triggers readback without an automatic second create request. GitHub accepts a ref for draft creation, so a concurrent branch move can occur between the preflight and creation. The verifier reports a conflicting draft and leaves downstream changes pending.
+
 ## Trust model
 
 - A trusted observer should capture the artifacts and control the signing key independently of the AI process. The sample CLI signs the files it is given. Runtime capture and hardware-backed key custody are future integrations.
