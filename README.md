@@ -144,7 +144,9 @@ Supply a `HandoffArchive` with the original signed grant receipts and the indepe
 
 An operator can sign an `ApprovedRelease` that pins the runtime image, model manifest, instruction bundle, and tool inventory for a registered deployment. An independently administered observer signs the digests it can inspect. `ReleaseVerifier` checks the expected active release and both pinned keys, detects artifact drift, and reports unavailable or stale runtime evidence.
 
-Configure `ReleaseAdmission` on the gateway to require matching, fresh runtime evidence before returning permission. Bind each enrollment to the gateway's authenticated workload and a credentialed evidence reader controlled by the operator. The gateway includes the exact approval and observation receipt digests in its signed decision. A deployed runtime collector remains separate from the reference fixture.
+Configure `ReleaseAdmission` on the gateway to require matching, fresh runtime evidence before returning permission. Bind each enrollment to the gateway's authenticated workload and a credentialed evidence reader controlled by the operator. The gateway includes the exact approval and observation receipt digests in its signed decision.
+
+`KubernetesPodObserver` uses the `outcomes` extra to read the runtime image reported for one configured pod UID, service account, and running container. Give its separate Kubernetes account `get` permission on the named pod. Sign the observation from the collector's boundary with `sign_runtime_release`. The observation covers control-plane status and its API response digest. Model, instructions, and tool measurements remain unverified until independently observed. [Kubernetes Pod status](https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/#PodStatus) · [Kubernetes resource-scoped RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-resources)
 
 ## Trust model
 
