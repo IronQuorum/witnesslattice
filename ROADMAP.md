@@ -46,6 +46,7 @@ The offline CLI validates task contracts, signs portable observations, and repor
 - [x] Authorize actions from A2A 1.0 handoffs using an opaque receipt reference, gateway-held grants, and a fresh receiver credential. Test route substitution and expiry with SDK messages.
 - [x] Enforce a durable action and elapsed-time budget across root and delegated gateway decisions on one node. Bind each charge to the run, decision, workload, and handoff digest.
 - [x] Reconcile fleet charges with signed gateway decisions. Accept duplicate and out-of-order receipts, distinguish missing and contradictory evidence, and surface signed permission without a matching charge.
+- [x] Review the original handoff lineage for charged worker permissions at their recorded authorization time. Surface missing parents, unscoped workers, and grant contradictions.
 - [ ] Add deterministic criteria for structured outputs, cited facts, and observable state changes. Verify claims against an authoritative source with credentials independent of the agent and the tool that performed the change.
 - [ ] Add a sandbox support-ticket workflow. Authorize a specific queue change, record the MCP call, then independently read the ticket's state and compare it with the approved request. Use an idempotency control for retries and require human approval for writes outside preapproved scope.
 - [ ] For open-ended work, report the individual claims checked and send ambiguous or subjective criteria for human review. Preserve the outcome of that review in the run evidence.

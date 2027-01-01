@@ -138,6 +138,8 @@ Use `FleetBudgetLedger` with an enforcement-mode gateway to cap the total author
 
 To review budget coverage, take the ledger's `snapshot` for the exact contract and pass it to `reconcile_fleet_budget` with the signed decisions and a pinned gateway verification key. The review joins decisions by ID, tolerates reordered and repeated delivery, and surfaces a missing receipt or a signed permission with no corresponding charge. Audit running or recently completed work again after delayed receipts arrive.
 
+Supply a `HandoffArchive` with the original signed grant receipts and the independently archived registry, root configuration, and authority key for the run. For each charged worker permission, the reviewer checks the complete lineage, exact recipient and action, and the recorded authorization time. An omitted parent or a worker permission without a handoff appears as unverified.
+
 ## Trust model
 
 - A trusted observer should capture the artifacts and control the signing key independently of the AI process. The sample CLI signs the files it is given. Runtime capture and hardware-backed key custody are future integrations.

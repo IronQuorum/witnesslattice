@@ -2,7 +2,8 @@
 
 import hashlib
 import time
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
+from itertools import islice
 from uuid import uuid4
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
@@ -18,10 +19,16 @@ from .workload_identity import Workload, WorkloadIdentityBroker, WorkloadIdentit
 HANDOFF_PREDICATE_TYPE = "https://github.com/IronQuorum/witnesslattice/predicate/agent-handoff/v1"
 MAX_HANDOFF_DEPTH = 8
 MAX_HANDOFF_SECONDS = 600
+MAX_ARCHIVE_RECEIPTS = 40_000
+MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
 
 
 class HandoffDenied(ValueError):
     """The caller could not establish active delegated authority."""
+
+
+class HandoffEvidenceMissing(HandoffDenied):
+    """The archive did not contain the referenced grant or one of its parents."""
 
 
 class HandoffRoot(ContractModel):
@@ -114,36 +121,39 @@ class HandoffVerifier:
             ):
                 raise HandoffDenied("Handoff exceeds the approved action, destination, or approval scope")
 
-    def verify_chain(self, receipts: Sequence[bytes]) -> HandoffGrant | None:
-        if len(receipts) > MAX_HANDOFF_DEPTH:
-            raise HandoffDenied("Handoff lineage exceeds the maximum depth")
-        previous = None
-        previous_sha = None
-        now = time.time()
+    def _read_grant(self, receipt: bytes) -> HandoffGrant:
+        try:
+            envelope = decode_envelope(receipt)
+            if envelope.key_id != self.root.authority_id:
+                raise HandoffDenied("Unexpected handoff authority")
+            statement = verify_statement(envelope, self.key)
+            if (
+                statement.get("_type") != STATEMENT_TYPE or statement.get("predicateType") != HANDOFF_PREDICATE_TYPE
+                or statement.get("subject") != self.subject()
+            ):
+                raise HandoffDenied("Handoff receipt belongs to a different task contract")
+            return HandoffGrant.model_validate(statement["predicate"])
+        except HandoffDenied:
+            raise
+        except (ValueError, TypeError, KeyError):
+            raise HandoffDenied("Handoff receipt could not be verified") from None
+
+    def _check_chain(self, grants: Iterable[tuple[HandoffGrant, str]], now: float) -> HandoffGrant | None:
+        previous, previous_sha = None, None
         seen = set()
-        for receipt in receipts:
-            try:
-                envelope = decode_envelope(receipt)
-                if envelope.key_id != self.root.authority_id:
-                    raise HandoffDenied("Unexpected handoff authority")
-                statement = verify_statement(envelope, self.key)
-                if (
-                    statement.get("_type") != STATEMENT_TYPE or statement.get("predicateType") != HANDOFF_PREDICATE_TYPE
-                    or statement.get("subject") != self.subject()
-                ):
-                    raise HandoffDenied("Handoff receipt belongs to a different task contract")
-                current = HandoffGrant.model_validate(statement["predicate"])
-            except HandoffDenied:
-                raise
-            except (ValueError, TypeError, KeyError):
-                raise HandoffDenied("Handoff receipt could not be verified") from None
+        for current, digest in grants:
             self.check_record(current, previous, previous_sha, now)
             if current.handoff_id in seen:
                 raise HandoffDenied("Repeated handoff in the lineage")
             seen.add(current.handoff_id)
-            previous = current
-            previous_sha = hashlib.sha256(receipt).hexdigest()
+            previous, previous_sha = current, digest
         return previous
+
+    def verify_chain(self, receipts: Sequence[bytes]) -> HandoffGrant | None:
+        if len(receipts) > MAX_HANDOFF_DEPTH:
+            raise HandoffDenied("Handoff lineage exceeds the maximum depth")
+        grants = ((self._read_grant(receipt), hashlib.sha256(receipt).hexdigest()) for receipt in receipts)
+        return self._check_chain(grants, time.time())
 
     def subject(self) -> list[dict]:
         return [{"name": "task-contract", "digest": {"sha256": self.document.sha256}}]
@@ -206,3 +216,51 @@ class HandoffIssuer:
         if len(receipt) > MAX_ENVELOPE_BYTES:
             raise HandoffDenied("Handoff receipt exceeds the size limit")
         return receipt
+
+
+class HandoffArchive:
+    """Index signed grant evidence for historical review with archived trust configuration."""
+
+    def __init__(self, verifier: HandoffVerifier, receipts: Iterable[bytes]):
+        self.verifier = verifier
+        self.root_workload = verifier.workload(verifier.root.agent_id)
+        self.rejected_receipts = 0
+        self._grants: dict[str, HandoffGrant] = {}
+        self._invalid: set[str] = set()
+        total_bytes = 0
+        for count, receipt in enumerate(islice(receipts, MAX_ARCHIVE_RECEIPTS + 1), start=1):
+            if count > MAX_ARCHIVE_RECEIPTS:
+                raise ValueError("Handoff archive exceeds the receipt limit")
+            if not isinstance(receipt, bytes):
+                self.rejected_receipts += 1
+                continue
+            total_bytes += len(receipt)
+            if total_bytes > MAX_ARCHIVE_BYTES:
+                raise ValueError("Handoff archive exceeds the evidence size limit")
+            digest = hashlib.sha256(receipt).hexdigest()
+            if digest in self._grants:
+                continue
+            try:
+                self._grants[digest] = verifier._read_grant(receipt)
+            except HandoffDenied:
+                self.rejected_receipts += 1
+                self._invalid.add(digest)
+
+    def verify_lineage(self, leaf_sha256: str, *, recorded_at: float) -> HandoffGrant:
+        """Check a historical chain at the timestamp recorded by the independent gateway."""
+        if not leaf_sha256 or not recorded_at > 0:
+            raise HandoffDenied("Historical handoff requires a receipt digest and recorded authorization time")
+        grants = []
+        digest = leaf_sha256
+        while digest is not None:
+            if len(grants) >= MAX_HANDOFF_DEPTH:
+                raise HandoffDenied("Archived handoff lineage exceeds the maximum depth")
+            grant = self._grants.get(digest)
+            if grant is None:
+                if digest in self._invalid:
+                    raise HandoffDenied("Archived handoff receipt did not verify")
+                raise HandoffEvidenceMissing("Archived handoff or parent evidence is missing")
+            grants.append((grant, digest))
+            digest = grant.parent_sha256
+        self.verifier._check_chain(reversed(grants), recorded_at)
+        return grants[0][0]

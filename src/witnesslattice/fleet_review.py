@@ -13,6 +13,7 @@ from pydantic import ConfigDict, Field
 from .action import ActionRequest
 from .attestation import STATEMENT_TYPE, decode_envelope, verify_statement
 from .fleet_budget import MAX_FLEET_ACTIONS, FleetBudgetSnapshot, FleetDispatch
+from .handoff import HandoffArchive, HandoffDenied, HandoffEvidenceMissing
 from .policy_gateway import POLICY_PREDICATE_TYPE
 from .task_contract import ContractDocument, ContractModel, Identifier, SHA256
 
@@ -40,6 +41,7 @@ class _DecisionEvidence(ContractModel):
     fleet_charge: _ChargeEvidence | None = None
     expected_policy_sha256: SHA256
     evaluated_policy_sha256: SHA256 | None
+    approval_id: Identifier | None = None
     mode: Literal["observe", "enforce"]
     permitted: bool
 
@@ -60,6 +62,7 @@ class FleetReview:
     entries: tuple[FleetReviewEntry, ...]
     rejected_receipts: int
     missing_charge_ordinals: tuple[int, ...]
+    rejected_handoff_receipts: int | None = None
 
 
 def _decision(
@@ -88,6 +91,7 @@ def _decision(
 
 def _match_dispatch(
     snapshot: FleetBudgetSnapshot, dispatch: FleetDispatch, versions: dict[str, _DecisionEvidence],
+    handoffs: HandoffArchive | None,
 ) -> FleetReviewEntry:
     decision_id, ordinal = dispatch.decision_id, dispatch.ordinal
     if not versions:
@@ -103,19 +107,51 @@ def _match_dispatch(
         or decision.decided_at < int(dispatch.charged_at)
     ):
         return FleetReviewEntry(decision_id, "failed", "signed_decision_conflicts_with_charge", ordinal)
-    if decision.permitted:
+    if not decision.permitted:
+        return FleetReviewEntry(decision_id, "charged_denied", "signed_denial_matches_spent_charge", ordinal)
+    if handoffs is None:
         return FleetReviewEntry(decision_id, "matched", "signed_permission_matches_charge", ordinal)
-    return FleetReviewEntry(decision_id, "charged_denied", "signed_denial_matches_spent_charge", ordinal)
+    return _match_lineage(decision, dispatch, handoffs)
+
+
+def _match_lineage(decision: _DecisionEvidence, dispatch: FleetDispatch, handoffs: HandoffArchive) -> FleetReviewEntry:
+    decision_id, ordinal = dispatch.decision_id, dispatch.ordinal
+    action = decision.action
+    decided_at = max(decision.decided_at, dispatch.charged_at)
+    if dispatch.handoff_sha256 is None:
+        root = handoffs.root_workload
+        if (action.agent_id, dispatch.workload) != (root.agent_id, root.spiffe_id):
+            return FleetReviewEntry(decision_id, "unverified", "worker_permission_lacks_handoff", ordinal)
+        if decided_at >= handoffs.verifier.root.expires_at:
+            return FleetReviewEntry(decision_id, "failed", "root_authority_expired_at_decision", ordinal)
+        return FleetReviewEntry(decision_id, "matched", "root_permission_matches_charge", ordinal)
+    try:
+        grant = handoffs.verify_lineage(dispatch.handoff_sha256, recorded_at=decided_at)
+    except HandoffEvidenceMissing:
+        return FleetReviewEntry(decision_id, "unverified", "handoff_or_parent_missing", ordinal)
+    except HandoffDenied:
+        return FleetReviewEntry(decision_id, "failed", "handoff_lineage_invalid_at_decision", ordinal)
+    scope = action.destination, action.tool, action.operation, action.resource
+    authorized = next((item for item in grant.actions if item.scope == scope), None)
+    if (
+        (action.agent_id, dispatch.workload) != (grant.recipient, grant.recipient_spiffe_id)
+        or authorized is None or (authorized.grant.requires_approval and decision.approval_id is None)
+    ):
+        return FleetReviewEntry(decision_id, "failed", "signed_action_exceeds_handoff", ordinal)
+    return FleetReviewEntry(decision_id, "matched", "signed_permission_matches_handoff_lineage", ordinal)
 
 
 def reconcile_fleet_budget(
     document: ContractDocument, snapshot: FleetBudgetSnapshot, receipts: Iterable[bytes], key: Ed25519PublicKey,
+    *, handoffs: HandoffArchive | None = None,
 ) -> FleetReview:
     """Report missing, late, conflicting, or unbudgeted gateway decisions for one run."""
     if (snapshot.tenant, snapshot.run_id, snapshot.contract_sha256) != (
         document.contract.tenant, document.contract.run_id, document.sha256,
     ):
         raise ValueError("Fleet budget snapshot is for a different contract")
+    if handoffs is not None and handoffs.verifier.document.sha256 != document.sha256:
+        raise ValueError("Handoff archive is for a different fleet contract")
     ordinals = {dispatch.ordinal for dispatch in snapshot.dispatches}
     if (
         not 0 <= snapshot.actions_charged <= snapshot.action_limit <= MAX_FLEET_ACTIONS
@@ -138,7 +174,7 @@ def reconcile_fleet_budget(
 
     entries = []
     for dispatch in snapshot.dispatches:
-        entries.append(_match_dispatch(snapshot, dispatch, evidence.pop(dispatch.decision_id, {})))
+        entries.append(_match_dispatch(snapshot, dispatch, evidence.pop(dispatch.decision_id, {}), handoffs))
     for decision_id, versions in sorted(evidence.items()):
         if len(versions) != 1:
             entries.append(FleetReviewEntry(decision_id, "failed", "signed_decisions_conflict"))
@@ -150,4 +186,7 @@ def reconcile_fleet_budget(
             entries.append(FleetReviewEntry(decision_id, "denied", "signed_decision_withheld_permission"))
 
     missing = tuple(ordinal for ordinal in range(1, snapshot.actions_charged + 1) if ordinal not in ordinals)
-    return FleetReview(snapshot.tenant, snapshot.run_id, snapshot.contract_sha256, tuple(entries), rejected, missing)
+    return FleetReview(
+        snapshot.tenant, snapshot.run_id, snapshot.contract_sha256, tuple(entries), rejected, missing,
+        handoffs.rejected_receipts if handoffs is not None else None,
+    )
