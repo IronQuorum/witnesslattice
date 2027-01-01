@@ -29,6 +29,8 @@ class GatewayDecision:
     reason: str
     receipt: bytes = field(repr=False)
     approval: OperationApproval | None = field(default=None, repr=False)
+    authenticated_workload: str | None = None
+    valid_until: float | None = None
 
 
 @dataclass(frozen=True)
@@ -127,11 +129,11 @@ class PolicyGateway:
             if not release.permitted:
                 decision = _PolicyCheck(False, release.reason, decision.revision, approval)
 
+        authority_deadlines = [item.expires_at for item in (approval, delegation) if item is not None]
+        if release is not None and release.valid_until is not None:
+            authority_deadlines.append(release.valid_until)
         charge = None
         if self._fleet_budget is not None and decision.allowed and self._mode == "enforce" and workload_id is not None:
-            authority_deadlines = [item.expires_at for item in (approval, delegation) if item is not None]
-            if release is not None and release.valid_until is not None:
-                authority_deadlines.append(release.valid_until)
             try:
                 charge = self._fleet_budget.charge(
                     document, decision_id, workload_id, handoff_sha256=delegation.receipt_sha256 if delegation else None,
@@ -142,6 +144,8 @@ class PolicyGateway:
             else:
                 if not charge.permitted:
                     decision = _PolicyCheck(False, charge.reason, decision.revision, approval)
+                elif charge.expires_at is not None:
+                    authority_deadlines.append(charge.expires_at)
 
         decided_at = time.time()
         if delegation is not None and delegation.expires_at <= decided_at:
@@ -178,4 +182,7 @@ class PolicyGateway:
             },
         }, self._signing_key)
         self._record(receipt)
-        return GatewayDecision(permitted, decision.allowed, decision.reason, receipt, approval)
+        return GatewayDecision(
+            permitted, decision.allowed, decision.reason, receipt, approval, workload_id,
+            min(authority_deadlines, default=None),
+        )

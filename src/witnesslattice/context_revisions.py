@@ -3,6 +3,7 @@
 import hashlib
 import json
 import sqlite3
+import time
 from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -20,6 +21,10 @@ MAX_CONTEXT_REVISIONS = 256
 
 class ContextConflict(ValueError):
     """The requested revision or workspace conflicts with stored context."""
+
+
+def _canonical(value: object) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
 class ContextScope(ContractModel):
@@ -44,7 +49,7 @@ class ContextIntent(ContractModel):
         return self
 
     def canonical_bytes(self) -> bytes:
-        return json.dumps(self.model_dump(mode="json"), sort_keys=True, separators=(",", ":")).encode("utf-8")
+        return _canonical(self.model_dump(mode="json"))
 
 
 class ContextReference(ContractModel):
@@ -52,6 +57,9 @@ class ContextReference(ContractModel):
     name: Identifier
     version: int = Field(ge=1, le=MAX_CONTEXT_REVISIONS)
     payload_sha256: SHA256
+
+    def canonical_bytes(self) -> bytes:
+        return _canonical(self.model_dump(mode="json"))
 
 
 class ContextProvenance(ContractModel):
@@ -140,7 +148,9 @@ class ContextRevisionStore:
             ), payload,
         )
 
-    def publish(self, intent: ContextIntent, provenance: ContextProvenance, payload: bytes) -> ContextReference:
+    def publish(
+        self, intent: ContextIntent, provenance: ContextProvenance, payload: bytes, *, valid_until: float | None = None,
+    ) -> ContextReference:
         """Commit one gateway-authorized revision without replacing existing bytes."""
         if (intent.workspace, intent.source_sha256) != (self.scope.workspace, provenance.source_sha256):
             raise ContextConflict("Context write refers to a different workspace or source")
@@ -150,6 +160,8 @@ class ContextRevisionStore:
             raise ContextConflict("Context payload does not match the proposed revision")
         intent_sha256 = hashlib.sha256(intent.canonical_bytes()).hexdigest()
         with write_transaction(self._database) as connection:
+            if valid_until is not None and time.time() >= valid_until:
+                raise ContextConflict("Context write authorization expired")
             existing = connection.execute(
                 """
                 SELECT * FROM context_revisions
@@ -173,6 +185,8 @@ class ContextRevisionStore:
             parent = (current["version"], current["payload_sha256"]) if current is not None else (0, None)
             if parent != (intent.expected_version, intent.expected_payload_sha256):
                 raise ContextConflict("Context write does not match the current version")
+            if valid_until is not None and time.time() >= valid_until:
+                raise ContextConflict("Context write authorization expired")
             version = intent.expected_version + 1
             connection.execute(
                 """

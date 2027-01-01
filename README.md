@@ -152,7 +152,9 @@ Use `MountedReleaseObserver` to combine that control-plane image evidence with i
 
 ## Preserve shared context versions
 
-`ContextRevisionStore` lets a trusted gateway append bounded context payloads to an operator-held workspace for one exact task contract. A write identifies its prior version and payload digest. Each revision records its source digest, writer, and gateway decision reference. A read resolves the exact workspace, task, version, and digest. Keep the database inside the gateway boundary and authorize each caller before invoking the store.
+`ContextRevisionStore` lets a trusted gateway append bounded context payloads to an operator-held workspace for one exact task contract. A write identifies its prior version and payload digest. Each revision records its source digest, writer, and gateway decision reference. A read resolves the exact workspace, task, version, and digest.
+
+Use `ContextGateway` as the workload-facing access boundary. Grant the `shared-context` tool's exact `publish` or `read` action for a resource from `context_resource(workspace, name)`. Human approvals bind the exact revision proposal or reference. With a handoff verifier configured, a delegated worker must provide its active signed grant before the normal policy checks run. Keep the database and direct store interface inside the gateway boundary.
 
 ## Trust model
 
