@@ -41,6 +41,7 @@ The offline CLI validates task contracts, signs portable observations, and repor
 - [x] Validate tenant-trusted, expiring approvals for the exact contract, action, and argument bytes. Recheck identity and policy when a paused action is authorized again.
 - [x] Persist one reservation per operation and approval and reconcile uncertain outcomes against scoped readback. Exercise duplicate sends, restart recovery, and bounded retry authorization with synthetic destination evidence.
 - [x] Route one sandbox support ticket under a verified approval and confirm the requested queue through an independent read. Exercise duplicate requests, a missing acknowledgement, and conflicting destination state.
+- [x] Open one approved draft from an existing branch. Independently verify the operation marker, author, exact head, and required checks with separate fixture credentials.
 - [ ] Add deterministic criteria for structured outputs, cited facts, and observable state changes. Verify claims against an authoritative source with credentials independent of the agent and the tool that performed the change.
 - [ ] Add a sandbox support-ticket workflow. Authorize a specific queue change, record the MCP call, then independently read the ticket's state and compare it with the approved request. Use an idempotency control for retries and require human approval for writes outside preapproved scope.
 - [ ] For open-ended work, report the individual claims checked and send ambiguous or subjective criteria for human review. Preserve the outcome of that review in the run evidence.

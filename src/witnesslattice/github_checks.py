@@ -95,7 +95,7 @@ class GitHubChecks:
             follow_redirects=False, timeout=8.0,
         )
 
-    def _get(self, client: httpx.Client, path: str, params: dict | None = None) -> dict:
+    def _read_json(self, client: httpx.Client, path: str, params: dict | None = None) -> object:
         try:
             with client.stream("GET", path, params=params) as response:
                 if response.status_code != 200:
@@ -105,14 +105,17 @@ class GitHubChecks:
                     if len(body) + len(chunk) > MAX_RESPONSE_BYTES:
                         raise GitHubUnavailable("GitHub response exceeds the supported limit")
                     body.extend(chunk)
-            result = json.loads(body.decode("utf-8"), object_pairs_hook=unique_fields)
-            if not isinstance(result, dict):
-                raise GitHubUnavailable("GitHub returned an unexpected response")
-            return result
+            return json.loads(body.decode("utf-8"), object_pairs_hook=unique_fields)
         except GitHubUnavailable:
             raise
         except (httpx.HTTPError, ValueError, RecursionError):
             raise GitHubUnavailable("GitHub could not provide independent evidence") from None
+
+    def _get(self, client: httpx.Client, path: str, params: dict | None = None) -> dict:
+        result = self._read_json(client, path, params)
+        if not isinstance(result, dict):
+            raise GitHubUnavailable("GitHub returned an unexpected response")
+        return result
 
     def pull_head(self, client: httpx.Client, review: CiReview) -> str:
         result = self._get(client, f"/repos/{review.repository}/pulls/{review.pull_number}")
