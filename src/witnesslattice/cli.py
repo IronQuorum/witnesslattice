@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import ssl
 import sys
 import time
 from collections.abc import Iterator
@@ -103,6 +104,12 @@ def _parser() -> argparse.ArgumentParser:
     review.add_argument("--approval-receipt", type=Path)
     review.add_argument("--observation-receipt", type=Path)
     review.add_argument("--as-of", type=int, help="Review time in Unix seconds, defaulting to the current time")
+    collector = commands.add_parser("observe-agent-release", help="Measure an enrolled pod and the launched artifact files")
+    for name in ("binding", "token-file", "model-manifest", "instructions", "tool-inventory", "private-key", "receipt"):
+        collector.add_argument(f"--{name}", type=Path, required=True)
+    collector.add_argument("--api-origin", required=True)
+    collector.add_argument("--cluster-ca", type=Path)
+    collector.add_argument("--collector", required=True)
     return parser
 
 
@@ -231,22 +238,25 @@ def _containment_command(args: argparse.Namespace) -> int:
     return 0
 
 
-def _release_command(args: argparse.Namespace) -> int:
+def _read_release_document(path: Path) -> object:
     from .json_fields import unique_fields
+
+    raw = _read_receipt(path)
+    if len(raw) > MAX_ENVELOPE_BYTES:
+        raise ValueError("Release configuration is too large")
+    try:
+        return json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields)
+    except RecursionError:
+        raise ValueError("Release configuration is malformed") from None
+
+
+def _release_command(args: argparse.Namespace) -> int:
     from .release_integrity import (
         ApprovedRelease, ReleaseTarget, ReleaseVerifier, RuntimeReleaseObservation,
         sign_approved_release, sign_runtime_release,
     )
 
-    path = args.target if args.command == "review-agent-release" else args.statement
-    raw = _read_receipt(path)
-    if len(raw) > MAX_ENVELOPE_BYTES:
-        raise ValueError("Release configuration is too large")
-    try:
-        data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields)
-    except RecursionError:
-        raise ValueError("Release configuration is malformed") from None
-
+    data = _read_release_document(args.target if args.command == "review-agent-release" else args.statement)
     if args.command == "review-agent-release":
         verifier = ReleaseVerifier(
             ReleaseTarget.model_validate(data), _public_key(args.approver_key), _public_key(args.observer_key),
@@ -266,6 +276,40 @@ def _release_command(args: argparse.Namespace) -> int:
         receipt = sign_runtime_release(RuntimeReleaseObservation.model_validate(data), signing_key)
     _write_receipt(args.receipt, receipt)
     print("Signed agent release evidence.")
+    return 0
+
+
+def _observe_release_command(args: argparse.Namespace) -> int:
+    try:
+        from .kubernetes_release import KubernetesPodObserver, PodObservationBinding
+    except ModuleNotFoundError as error:
+        if error.name != "httpx":
+            raise
+        raise ValueError("Install witnesslattice with the outcomes extra") from None
+    from .mounted_release import MountedArtifactPaths, MountedReleaseObserver
+    from .release_integrity import sign_runtime_release
+
+    binding = PodObservationBinding.model_validate(_read_release_document(args.binding))
+    with args.token_file.open("rb") as token_file:
+        credential = token_file.read(16 * 1024 + 1)
+    if len(credential) > 16 * 1024:
+        raise ValueError("Kubernetes credential exceeds the size limit")
+    try:
+        token = credential.decode("ascii").rstrip("\r\n")
+    except UnicodeDecodeError:
+        raise ValueError("Kubernetes credential must be an ASCII token") from None
+    tls_context = ssl.create_default_context(cafile=args.cluster_ca) if args.cluster_ca else None
+    cluster = KubernetesPodObserver(
+        binding, args.api_origin, token, tls_context=tls_context, clock=time.time,
+    )
+    observer = MountedReleaseObserver(
+        binding.scope, args.collector, MountedArtifactPaths(args.model_manifest, args.instructions, args.tool_inventory),
+        read_image=cluster.collect, image_collector=binding.collector, clock=time.time,
+    )
+    observation = observer.collect()
+    _write_receipt(args.receipt, sign_runtime_release(observation, _private_key(args.private_key)))
+    measured = [name for name, value in observation.artifacts.model_dump().items() if value is not None]
+    print(json.dumps({"status": "signed", "measured_artifacts": sorted(measured)}, sort_keys=True))
     return 0
 
 
@@ -310,6 +354,8 @@ def main(argv: list[str] | None = None) -> int:
             return _containment_command(args)
         if args.command in ("sign-approved-release", "sign-runtime-release", "review-agent-release"):
             return _release_command(args)
+        if args.command == "observe-agent-release":
+            return _observe_release_command(args)
 
         if args.command == "validate-workload-registry":
             try:
