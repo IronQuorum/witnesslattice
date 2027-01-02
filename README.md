@@ -163,6 +163,17 @@ witnesslattice review-agent-release --target target.json --approver-key approver
 
 The approval, observation, and target files use the `ApprovedRelease`, `RuntimeReleaseObservation`, and `ReleaseTarget` schemas. The review emits JSON findings and returns success only when all approved artifacts match fresh observed evidence.
 
+From an independently administered collector, build the signed observation directly from the enrolled pod and the launcher's mounted artifacts. Set the Kubernetes credential file to a short-lived token for the read-only observer role and use the cluster's trusted CA.
+
+```sh
+witnesslattice observe-agent-release --binding pod-binding.json --api-origin https://kubernetes.default.svc \
+  --cluster-ca cluster-ca.pem --token-file observer-token --collector deployment-observer \
+  --model-manifest mounts/model.json --instructions mounts/instructions.txt --tool-inventory mounts/tools.json \
+  --private-key observer-private.pem --receipt runtime.json
+```
+
+The binding uses the `PodObservationBinding` schema. The collector lists the measurements in the receipt so a missing artifact remains visible during review.
+
 ## Preserve shared context versions
 
 `ContextRevisionStore` lets a trusted gateway append bounded context payloads to an operator-held workspace for one exact task contract. A write identifies its prior version and payload digest. Each revision records its source digest, writer, and gateway decision reference. A read resolves the exact workspace, task, version, and digest.

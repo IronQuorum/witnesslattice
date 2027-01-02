@@ -52,6 +52,7 @@ The offline CLI validates task contracts, signs portable observations, and repor
 - [x] Read the control-plane image status for an exact Kubernetes pod and container through a separate read-only credential. Treat ambiguous identifiers and unmeasured release artifacts as unverified.
 - [x] Measure the model manifest, approved instructions, and tool inventory from operator-controlled mounts. Combine measured files with scoped image evidence and test that a changed instruction or tool inventory causes drift.
 - [x] Provide installed commands for separate approver, runtime collector, and reviewer roles to exchange and verify signed release evidence.
+- [x] Run the Kubernetes status observer and mounted-file measurements from the installed collector command with a scoped token and verified TLS.
 - [x] Persist versioned shared context with contract and workspace scoping, source and writer provenance, and optimistic checks against concurrent updates.
 - [x] Gate context reads and writes with workload identity, exact task scope, current policy, approval when required, and delegated authority when enabled. Bind the approved payload or version to the action.
 - [x] Enforce independently recorded run suspension and ancestor grant revocation at the policy gateway. Keep existing signed evidence available and fail closed when the containment journal is unavailable.
