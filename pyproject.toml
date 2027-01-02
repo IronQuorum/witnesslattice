@@ -17,6 +17,7 @@ models = ["httpx>=0.28,<1", "spiffe>=0.4.2,<0.5"]
 github = ["httpx>=0.28,<1"]
 outcomes = ["httpx>=0.28,<1"]
 a2a = ["a2a-sdk>=1.4,<2", "protobuf>=5.29.5,<8", "spiffe>=0.4.2,<0.5"]
+service = ["aiohttp>=3.14.5,<4", "spiffe>=0.4.2,<0.5"]
 mcp = [
     "httpx>=0.28,<1",
     "jsonschema>=4.26,<5",

@@ -60,6 +60,8 @@ The gateway starts in observation mode, which records what policy would allow. E
 
 With OPA on `PATH` and the identity extra installed, run `python -m unittest discover -s tests -p test_policy_gateway.py -v`. The integration test starts a loopback OPA process and uses synthetic workload credentials. The gateway evaluates policy and records evidence. Tool invocation and deployment isolation are later integration steps.
 
+Use the `service` extra to mount `create_policy_app` on an HTTPS listener for one configured root workload and task contract. `POST /v1/actions/authorize` accepts a bearer JWT-SVID and a bounded action document. An optional UTF-8 argument string and base64 approval receipt bind a protected action to its original approval. The response contains the signed policy decision. Keep actual execution behind the operator's protected gateway boundary.
+
 ## Reviewed MCP tools
 
 Install `'.[mcp]'` to use the MCP SDK adapter. A gateway administrator reviews an exact HTTPS endpoint, destination audience, tool manifest, operation scope, and argument object. Use `tool_manifest_sha256` to pin the reviewed metadata. The adapter checks the task through `PolicyGateway`, resolves the credential inside the gateway, and compares the server's current manifest before issuing a call.
@@ -219,7 +221,7 @@ On a customer cluster, supply the Job's named Secret with `target.json`, `approv
 Run evidence uses an [in-toto Statement v1](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md) in a [DSSE envelope](https://github.com/dsse-lf/dsse/blob/master/protocol.md). The profile uses one Ed25519 signature, three ordered subjects named `input`, `model`, and `output`, and a witnesslattice AI-run predicate with the run ID.
 
 ```sh
-python -m pip install '.[identity,mcp,models,github,outcomes,a2a]'
+python -m pip install '.[identity,mcp,models,github,outcomes,a2a,service]'
 python -m unittest discover -s tests -v
 ```
 
