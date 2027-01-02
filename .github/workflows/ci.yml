@@ -55,14 +55,35 @@ jobs:
           sh examples/verify-claims.sh
           witnesslattice validate-workload-registry --registry examples/workload-registry.json
 
+  pilot-container:
+    name: Pilot container
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and smoke test the customer-hosted image
+        run: |
+          docker build --tag witnesslattice:release-check .
+          docker run --rm --read-only --network none --cap-drop ALL --security-opt no-new-privileges \
+            --entrypoint python witnesslattice:release-check \
+            -c 'import os; from witnesslattice import kubernetes_release, policy_gateway, context_gateway; assert os.getuid() == 65532'
+          docker run --rm --read-only --network none --cap-drop ALL --security-opt no-new-privileges \
+            --mount type=bind,source="$PWD/examples",target=/examples,readonly \
+            witnesslattice:release-check validate-contract --contract /examples/task-contract.json
+
   release-validation:
     name: Release validation
-    needs: test
+    needs: [test, pilot-container]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Require the entire test matrix to pass
+      - name: Require the test matrix and pilot container to pass
         env:
           TEST_RESULT: ${{ needs.test.result }}
-        run: test "$TEST_RESULT" = success
+          CONTAINER_RESULT: ${{ needs['pilot-container'].result }}
+        run: |
+          test "$TEST_RESULT" = success
+          test "$CONTAINER_RESULT" = success
