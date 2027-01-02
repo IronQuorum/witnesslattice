@@ -111,6 +111,7 @@ Start with change control for software delivery. Build the first pilot on phases
 
 ### E2 — Measure evidence coverage and export audit records
 
+- [x] Give evidence operators a read-only export for an exact policy decision digest and an offline verifier for the corresponding signed task scope.
 - [ ] Reconcile gateway receipts with destination state and independently collected audit events where available. Correlate identities, action IDs, and revisions. Flag destination events with no matching receipt, missing or delayed events, and integrations that stop reporting. Present coverage by action and source so a successful check for one repository cannot stand in for another.
 - [ ] Store evidence in an append-only, tamper-evident audit store under customer control. Enforce retention and redaction rules, separate sensitive artifacts from signed metadata, and preserve the provenance of each evidence item.
 - [ ] Provide a searchable run timeline, alerts for gaps, and portable evidence bundles with an offline verifier. Document which conclusion can be reproduced from the bundle alone and which requires authenticated evidence from the customer's systems.

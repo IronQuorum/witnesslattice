@@ -74,6 +74,16 @@ witnesslattice serve-policy-gateway --contract task.json --registry workloads.js
 
 Configure `--approver-key` for trusted human approvals and `--containment-db` to connect independent suspension and revocation controls. The gateway stores each signed decision in the scoped journal before returning authority. Set `--mode enforce` for an approved pilot after validating the workload, network, and policy boundaries.
 
+The HTTPS response includes the signed receipt's SHA-256 digest. An evidence operator can export one receipt by that digest using a read-only journal connection. The reviewer verifies the exported signature and decision scope with a trusted copy of the exact contract and the gateway public key.
+
+```sh
+witnesslattice export-policy-receipt --contract task.json --public-key gateway-public.pem \
+  --decision-db state/policy.sqlite --receipt-sha256 "$RECEIPT_SHA256" --receipt decision.json
+witnesslattice verify-policy-receipt --contract task.json --public-key gateway-public.pem --receipt decision.json
+```
+
+The review reports the recorded authorization decision. Verify whether the action happened using evidence collected from the destination.
+
 ## Reviewed MCP tools
 
 Install `'.[mcp]'` to use the MCP SDK adapter. A gateway administrator reviews an exact HTTPS endpoint, destination audience, tool manifest, operation scope, and argument object. Use `tool_manifest_sha256` to pin the reviewed metadata. The adapter checks the task through `PolicyGateway`, resolves the credential inside the gateway, and compares the server's current manifest before issuing a call.

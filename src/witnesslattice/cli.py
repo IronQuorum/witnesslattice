@@ -1,10 +1,12 @@
 """Command-line interface for producing and verifying evidence."""
 
 import argparse
+import hashlib
 import json
 import os
 import ssl
 import sys
+import tempfile
 import time
 from collections.abc import Iterator
 from dataclasses import asdict
@@ -123,6 +125,13 @@ def _parser() -> argparse.ArgumentParser:
     service.add_argument("--mode", choices=("observe", "enforce"), default="observe")
     service.add_argument("--host", default="127.0.0.1")
     service.add_argument("--port", type=int, default=8443)
+    export = commands.add_parser("export-policy-receipt", help="Export a checked decision from a read-only journal")
+    verify_receipt = commands.add_parser("verify-policy-receipt", help="Verify a gateway decision offline")
+    for command in (export, verify_receipt):
+        for name in ("contract", "public-key", "receipt"):
+            command.add_argument(f"--{name}", type=Path, required=True)
+    export.add_argument("--decision-db", type=Path, required=True)
+    export.add_argument("--receipt-sha256", required=True)
     return parser
 
 
@@ -381,6 +390,37 @@ def _serve_policy_gateway(args: argparse.Namespace) -> int:
     return 0
 
 
+def _policy_receipt_command(args: argparse.Namespace) -> int:
+    from .policy_receipts import read_policy_receipt, verify_policy_receipt
+
+    document = load_contract_document(args.contract)
+    key = _public_key(args.public_key)
+    if args.command == "export-policy-receipt":
+        receipt = read_policy_receipt(args.decision_db, document, key, args.receipt_sha256)
+        if receipt is None:
+            raise ValueError("Policy receipt was not found for the exact task")
+        with tempfile.NamedTemporaryFile(dir=args.receipt.parent, prefix=".policy-receipt-", delete=False) as stream:
+            temporary = Path(stream.name)
+            try:
+                stream.write(receipt)
+                stream.flush()
+                os.fsync(stream.fileno())
+                os.link(temporary, args.receipt)
+            finally:
+                temporary.unlink(missing_ok=True)
+        report = {"status": "exported"}
+    else:
+        receipt = _read_receipt(args.receipt)
+        evidence = verify_policy_receipt(receipt, document, key)
+        report = {
+            "status": "verified", "mode": evidence.get("mode"), "permitted": evidence.get("permitted"),
+            "reason": evidence.get("reason"),
+        }
+    report["receipt_sha256"] = hashlib.sha256(receipt).hexdigest()
+    print(json.dumps(report, sort_keys=True))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
@@ -426,6 +466,8 @@ def main(argv: list[str] | None = None) -> int:
             return _observe_release_command(args)
         if args.command == "serve-policy-gateway":
             return _serve_policy_gateway(args)
+        if args.command in ("export-policy-receipt", "verify-policy-receipt"):
+            return _policy_receipt_command(args)
 
         if args.command == "validate-workload-registry":
             try:

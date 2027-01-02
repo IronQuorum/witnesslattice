@@ -14,12 +14,12 @@ from .attestation import STATEMENT_TYPE, sign_statement
 from .containment import ContainmentLedger, ContainmentUnavailable
 from .fleet_budget import FleetBudgetLedger, FleetBudgetUnavailable
 from .opa import OpaPolicy, PolicyUnavailable
+from .policy_receipts import POLICY_PREDICATE_TYPE
 from .release_integrity import ReleaseAdmission
 from .task_contract import ContractDocument
 from .workload_identity import Workload, WorkloadIdentityBroker, WorkloadIdentityError
 
 
-POLICY_PREDICATE_TYPE = "https://github.com/IronQuorum/witnesslattice/predicate/policy-decision/v1"
 Mode = Literal["observe", "enforce"]
 
 

@@ -7,7 +7,7 @@ import ssl
 import tempfile
 import time
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import create_autospec, patch
@@ -17,7 +17,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
+from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat, PublicFormat
 from cryptography.x509.oid import NameOID
 
 from witnesslattice.action import ActionRequest
@@ -209,3 +209,45 @@ class PolicyServiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(serve.call_args.kwargs["host"], "127.0.0.1")
         self.assertEqual(constructed[0][1]["mode"], "observe")
         self.assertTrue(journal.is_file())
+
+    async def test_auditor_exports_the_served_digest_and_verifies_it_away_from_the_journal(self):
+        database = self.folder / "policy.sqlite"
+        journal = PolicyReceiptJournal(database, self.document, self.key.public_key())
+        with patch.object(self.gateway, "_record", journal.record):
+            async with ClientSession() as client:
+                async with client.post(self.url, ssl=self.client_tls, headers={"Authorization": f"Bearer {TOKEN}"},
+                                       json=self.payload) as response:
+                    self.assertEqual(response.status, 200)
+                    payload = await response.json()
+        receipt = base64.b64decode(payload["receipt"])
+        digest = hashlib.sha256(receipt).hexdigest()
+        self.assertEqual(payload["receipt_sha256"], digest)
+
+        public, exported = self.folder / "public.pem", self.folder / "decision.json"
+        public.write_bytes(self.key.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo))
+        scope = ["--contract", str(self.folder / "contract.json"), "--public-key", str(public), "--receipt", str(exported)]
+        export = ["export-policy-receipt", *scope, "--receipt-sha256", digest, "--decision-db", str(database)]
+        before = database.read_bytes()
+        with redirect_stdout(io.StringIO()) as report:
+            self.assertEqual(main(export), 0)
+        self.assertEqual(json.loads(report.getvalue()), {"status": "exported", "receipt_sha256": digest})
+        self.assertEqual(database.read_bytes(), before)
+        self.assertEqual(exported.read_bytes(), receipt)
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(main(export), 1)
+        self.assertEqual(exported.read_bytes(), receipt)
+
+        database.unlink()
+        verify = ["verify-policy-receipt", *scope]
+        with redirect_stdout(io.StringIO()) as report:
+            self.assertEqual(main(verify), 0)
+        self.assertEqual(json.loads(report.getvalue()), {
+            "status": "verified", "receipt_sha256": digest, "mode": "enforce", "permitted": True, "reason": "policy_allowed",
+        })
+        forged = json.loads(receipt)
+        forged["signatures"][0]["sig"] = base64.b64encode(b"0" * 64).decode("ascii")
+        exported.write_text(json.dumps(forged), encoding="utf-8")
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(main(verify), 1)
+            self.assertEqual(main(export), 1)
+        self.assertFalse(database.exists())
