@@ -5,12 +5,12 @@ FROM ${PYTHON_IMAGE} AS wheels
 WORKDIR /build
 COPY pyproject.toml README.md LICENSE MANIFEST.in ./
 COPY src ./src
-RUN python -m pip wheel --no-cache-dir --wheel-dir /wheelhouse '.[identity,mcp,models,github,outcomes,a2a]'
+RUN python -m pip wheel --no-cache-dir --wheel-dir /wheelhouse '.[identity,mcp,models,github,outcomes,a2a,service]'
 
 FROM ${PYTHON_IMAGE} AS runtime
 RUN --mount=type=bind,from=wheels,source=/wheelhouse,target=/wheelhouse,readonly \
     python -m pip install --no-cache-dir --no-index --find-links=/wheelhouse \
-    'witnesslattice[identity,mcp,models,github,outcomes,a2a]'
+    'witnesslattice[identity,mcp,models,github,outcomes,a2a,service]'
 
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 WORKDIR /app
