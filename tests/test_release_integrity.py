@@ -1,12 +1,18 @@
 import hashlib
+import io
+import json
+import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, create_autospec, patch
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat, PublicFormat
 
 from witnesslattice.action import ActionRequest
 from witnesslattice.attestation import decode_envelope, verify_statement
+from witnesslattice.cli import main
 from witnesslattice.fleet_budget import FleetBudgetLedger, FleetCharge
 from witnesslattice.opa import OpaPolicy, PolicyDecision
 from witnesslattice.policy_gateway import PolicyGateway
@@ -165,3 +171,39 @@ class ReleaseIntegrityTests(unittest.TestCase):
             result = gateway.authorize(document, action, "fixture-token")
         self.assertFalse(result.permitted)
         self.assertEqual(result.reason, "runtime_release_evidence_expired")
+
+    def test_installed_commands_exchange_distinct_approval_and_runtime_receipts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            target = folder / "target.json"
+            target.write_text(self.target.model_dump_json(), encoding="utf-8")
+            release, runtime = folder / "approval.json", folder / "runtime.json"
+            roles = (
+                ("sign-approved-release", self.approver, self.baseline, release),
+                ("sign-runtime-release", self.collector, self.observation, runtime),
+            )
+            publics = []
+            for index, (command, key, evidence, receipt) in enumerate(roles):
+                private, public = folder / f"role-{index}-private.pem", folder / f"role-{index}-public.pem"
+                private.write_bytes(key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()))
+                public.write_bytes(key.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo))
+                statement = folder / f"statement-{index}.json"
+                statement.write_text(evidence.model_dump_json(), encoding="utf-8")
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(main([
+                        command, "--statement", str(statement), "--private-key", str(private), "--receipt", str(receipt),
+                    ]), 0)
+                publics.append(public)
+            review = [
+                "review-agent-release", "--target", str(target), "--approver-key", str(publics[0]),
+                "--observer-key", str(publics[1]), "--approval-receipt", str(release), "--as-of", str(NOW),
+            ]
+            with redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(main([*review, "--observation-receipt", str(runtime)]), 0)
+            self.assertEqual(json.loads(output.getvalue())["status"], "verified")
+            with redirect_stdout(io.StringIO()) as missing:
+                self.assertEqual(main(review), 1)
+            self.assertEqual(json.loads(missing.getvalue())["reason"], "runtime_observation_missing")
+            with redirect_stdout(io.StringIO()) as swapped:
+                self.assertEqual(main([*review, "--observation-receipt", str(release)]), 1)
+            self.assertEqual(json.loads(swapped.getvalue())["reason"], "runtime_observation_invalid")

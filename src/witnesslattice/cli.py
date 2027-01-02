@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from collections.abc import Iterator
 from dataclasses import asdict
 from pathlib import Path
@@ -90,6 +91,18 @@ def _parser() -> argparse.ArgumentParser:
         command.add_argument("--containment-db", type=Path, required=True)
         command.add_argument("--operator", required=True)
     revoke.add_argument("--handoff-id", required=True)
+    release = commands.add_parser("sign-approved-release", help="Sign an operator's approved agent release")
+    runtime = commands.add_parser("sign-runtime-release", help="Sign a collector's runtime release observation")
+    for command in (release, runtime):
+        command.add_argument("--statement", type=Path, required=True)
+        command.add_argument("--private-key", type=Path, required=True)
+        command.add_argument("--receipt", type=Path, required=True)
+    review = commands.add_parser("review-agent-release", help="Compare an observed deployment with its approved release")
+    for name in ("target", "approver-key", "observer-key"):
+        review.add_argument(f"--{name}", type=Path, required=True)
+    review.add_argument("--approval-receipt", type=Path)
+    review.add_argument("--observation-receipt", type=Path)
+    review.add_argument("--as-of", type=int, help="Review time in Unix seconds, defaulting to the current time")
     return parser
 
 
@@ -218,6 +231,44 @@ def _containment_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def _release_command(args: argparse.Namespace) -> int:
+    from .json_fields import unique_fields
+    from .release_integrity import (
+        ApprovedRelease, ReleaseTarget, ReleaseVerifier, RuntimeReleaseObservation,
+        sign_approved_release, sign_runtime_release,
+    )
+
+    path = args.target if args.command == "review-agent-release" else args.statement
+    raw = _read_receipt(path)
+    if len(raw) > MAX_ENVELOPE_BYTES:
+        raise ValueError("Release configuration is too large")
+    try:
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields)
+    except RecursionError:
+        raise ValueError("Release configuration is malformed") from None
+
+    if args.command == "review-agent-release":
+        verifier = ReleaseVerifier(
+            ReleaseTarget.model_validate(data), _public_key(args.approver_key), _public_key(args.observer_key),
+        )
+        review = verifier.review(
+            _read_receipt(args.approval_receipt) if args.approval_receipt else None,
+            _read_receipt(args.observation_receipt) if args.observation_receipt else None,
+            as_of=int(time.time()) if args.as_of is None else args.as_of,
+        )
+        print(json.dumps(asdict(review), sort_keys=True))
+        return 0 if review.status == "verified" else 1
+
+    signing_key = _private_key(args.private_key)
+    if args.command == "sign-approved-release":
+        receipt = sign_approved_release(ApprovedRelease.model_validate(data), signing_key)
+    else:
+        receipt = sign_runtime_release(RuntimeReleaseObservation.model_validate(data), signing_key)
+    _write_receipt(args.receipt, receipt)
+    print("Signed agent release evidence.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
@@ -257,6 +308,8 @@ def main(argv: list[str] | None = None) -> int:
             return _sign_approval_command(args)
         if args.command in ("suspend-run", "revoke-handoff"):
             return _containment_command(args)
+        if args.command in ("sign-approved-release", "sign-runtime-release", "review-agent-release"):
+            return _release_command(args)
 
         if args.command == "validate-workload-registry":
             try:
