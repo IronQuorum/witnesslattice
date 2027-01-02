@@ -160,6 +160,14 @@ Use `ContextGateway` as the workload-facing access boundary. Grant the `shared-c
 
 Attach an operator-owned `ContainmentLedger` to each gateway that protects the run. The operator can suspend the exact tenant and root run or revoke a signed handoff by its grant ID. The gateway rechecks containment before releasing permission, and a revoked ancestor blocks descendant grants. The journal keeps stops across restarts and leaves the earlier evidence available. Runtime termination and cancellation of already dispatched work use separate controls.
 
+Configure the same journal on `HandoffIssuer` so suspension and ancestor revocation also stop new grants. Operators with separate write access can apply a stop to the initialized journal from the gateway host.
+
+```sh
+witnesslattice suspend-run --contract task.json --containment-db state/containment.sqlite --operator secops
+witnesslattice revoke-handoff --contract task.json --containment-db state/containment.sqlite \
+  --operator secops --handoff-id APPROVED_GRANT_ID
+```
+
 ## Trust model
 
 - A trusted observer should capture the artifacts and control the signing key independently of the AI process. The sample CLI signs the files it is given. Runtime capture and hardware-backed key custody are future integrations.

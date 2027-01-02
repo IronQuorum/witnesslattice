@@ -18,8 +18,9 @@ def ensure_database(database: Path) -> None:
 
 
 @contextmanager
-def write_transaction(database: Path) -> Iterator[sqlite3.Connection]:
-    with closing(sqlite3.connect(database, timeout=5.0)) as connection:
+def write_transaction(database: Path, *, require_existing: bool = False) -> Iterator[sqlite3.Connection]:
+    target = database.absolute().as_uri() + "?mode=rw" if require_existing else database
+    with closing(sqlite3.connect(target, timeout=5.0, uri=require_existing)) as connection:
         connection.row_factory = sqlite3.Row
         with connection:
             connection.execute("BEGIN IMMEDIATE")

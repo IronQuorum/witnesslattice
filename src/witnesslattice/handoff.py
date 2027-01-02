@@ -11,6 +11,7 @@ from pydantic import Field
 
 from .action import MAX_HANDOFF_DEPTH, ActionRequest, DelegatedAuthority
 from .attestation import MAX_ENVELOPE_BYTES, STATEMENT_TYPE, decode_envelope, sign_statement, verify_statement
+from .containment import ContainmentLedger, ContainmentUnavailable
 from .policy_gateway import GatewayDecision, PolicyGateway
 from .task_contract import ActionGrant, ContractDocument, ContractModel, Identifier, SHA256
 from .workload_identity import Workload, WorkloadIdentityBroker, WorkloadIdentityError, WorkloadRegistry
@@ -190,11 +191,14 @@ class HandoffVerifier:
 class HandoffIssuer:
     """Sign narrower grants using the gateway-held authority key."""
 
-    def __init__(self, verifier: HandoffVerifier, signing_key: Ed25519PrivateKey):
+    def __init__(
+        self, verifier: HandoffVerifier, signing_key: Ed25519PrivateKey, *, containment: ContainmentLedger | None = None,
+    ):
         if signing_key.public_key().public_bytes_raw() != verifier.key.public_bytes_raw():
             raise ValueError("Handoff signing key differs from the trusted authority")
         self._verifier = verifier
         self._signing_key = signing_key
+        self._containment = containment
 
     def issue(
         self, issuer: str, token: str, recipient: str, actions: Sequence[HandoffAction], *,
@@ -204,7 +208,8 @@ class HandoffIssuer:
         chain = tuple(parent_receipts)
         if len(chain) >= MAX_HANDOFF_DEPTH:
             raise HandoffDenied("Child would exceed the maximum handoff depth")
-        parent = verifier.verify_chain(chain)
+        lineage = verifier._verify_lineage(chain)
+        parent = lineage[-1] if lineage else None
         sender = verifier.authenticate(issuer, token)
         receiver = verifier.workload(recipient)
         parent_sha = hashlib.sha256(chain[-1]).hexdigest() if chain else None
@@ -216,6 +221,16 @@ class HandoffIssuer:
             actions=tuple(actions), issued_at=int(now), expires_at=expires_at,
         )
         verifier.check_record(record, parent, parent_sha, now)
+        if self._containment is not None:
+            try:
+                blocked = self._containment.blocked_reason(
+                    verifier.document, tuple(grant.handoff_id for grant in lineage),
+                )
+            except ContainmentUnavailable:
+                raise HandoffDenied("containment_state_unavailable") from None
+            if blocked is not None:
+                raise HandoffDenied(blocked)
+            verifier.check_record(record, parent, parent_sha, time.time())
         receipt = sign_statement({
             "_type": STATEMENT_TYPE, "subject": verifier.subject(), "predicateType": HANDOFF_PREDICATE_TYPE,
             "predicate": record.model_dump(mode="json"),

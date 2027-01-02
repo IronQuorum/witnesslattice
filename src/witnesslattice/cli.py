@@ -83,6 +83,13 @@ def _parser() -> argparse.ArgumentParser:
     approval.add_argument("--expires-at", type=int, required=True)
     approval.add_argument("--private-key", type=Path, required=True)
     approval.add_argument("--attestation", type=Path, required=True)
+    suspend = commands.add_parser("suspend-run", help="Suspend one tenant's root run")
+    revoke = commands.add_parser("revoke-handoff", help="Revoke a signed grant and its descendants")
+    for command in (suspend, revoke):
+        command.add_argument("--contract", type=Path, required=True)
+        command.add_argument("--containment-db", type=Path, required=True)
+        command.add_argument("--operator", required=True)
+    revoke.add_argument("--handoff-id", required=True)
     return parser
 
 
@@ -195,6 +202,22 @@ def _sign_approval_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def _containment_command(args: argparse.Namespace) -> int:
+    from .containment import ContainmentLedger
+
+    document = load_contract_document(args.contract)
+    ledger = ContainmentLedger(args.containment_db, create=False)
+    result = {"tenant": document.contract.tenant, "run_id": document.contract.run_id}
+    if args.command == "suspend-run":
+        ledger.suspend_run(document, operator=args.operator)
+        result["status"] = "suspended"
+    else:
+        ledger.revoke_handoff(document, args.handoff_id, operator=args.operator)
+        result.update(status="revoked", handoff_id=args.handoff_id)
+    print(json.dumps(result, sort_keys=True))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
@@ -232,6 +255,8 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "sign-approval":
             return _sign_approval_command(args)
+        if args.command in ("suspend-run", "revoke-handoff"):
+            return _containment_command(args)
 
         if args.command == "validate-workload-registry":
             try:
