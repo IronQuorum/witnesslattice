@@ -50,7 +50,7 @@ witnesslattice validate-workload-registry --registry examples/workload-registry.
 
 The registry binds a tenant and agent ID to its owner, exact SPIFFE ID, and allowed destinations. A gateway process can use `WorkloadIdentityBroker` with a `spiffe.WorkloadApiClient` connected to a trusted local Workload API. The broker verifies the agent's JWT-SVID for the configured gateway audience and fetches a separate gateway credential for the exact destination audience.
 
-Configure the Workload API endpoint and registry in the gateway's administration boundary. Use returned destination credentials only inside that process and exclude them from responses and logs. The destination must validate the gateway identity and its own audience. The component tests simulate the Workload API. A deployed policy gateway and live SPIRE registration are separate integration work.
+Configure the Workload API endpoint and registry in the gateway's administration boundary. Use returned destination credentials only inside that process and exclude them from responses and logs. The destination validates the gateway identity and its own audience. Release CI starts a disposable SPIRE server and agent to check the installed gateway against freshly issued JWT-SVIDs. Customer workload registration and egress isolation remain deployment steps.
 
 ## Independent policy decisions
 
@@ -83,6 +83,8 @@ witnesslattice verify-policy-receipt --contract task.json --public-key gateway-p
 ```
 
 The review reports the recorded authorization decision. Verify whether the action happened using evidence collected from the destination.
+
+On a disposable Linux host with OPA and the wheel's `service` extra installed, run `python examples/spire/verify_policy_gateway.py --spire-bin /path/to/spire/bin`. The fixture verifies a valid workload, rejects a different audience and out-of-policy action, and checks that an independent CLI verifies the exported decision offline. [SPIRE Linux quickstart](https://spiffe.io/docs/latest/try/getting-started-linux-macos-x/)
 
 ## Reviewed MCP tools
 

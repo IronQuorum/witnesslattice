@@ -49,6 +49,20 @@ jobs:
           printf '%s\n' "$RUNNER_TEMP/opa-bin" >> "$GITHUB_PATH"
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
+      - name: Verify installed policy gateway with a local SPIRE trust domain
+        if: matrix.python-version == '3.12'
+        env:
+          SPIRE_VERSION: '1.17.0'
+          SPIRE_SHA256: 2ffa4098362be3206c59c6c9a3bea0a04ad16f72f69075e864c1559a3aafa318
+        run: |
+          spire_fixture=$(mktemp -d "$RUNNER_TEMP/spire.XXXXXX")
+          archive="$spire_fixture/spire.tar.gz"
+          curl --fail --silent --show-error --location --max-time 120 \
+            "https://github.com/spiffe/spire/releases/download/v$SPIRE_VERSION/spire-$SPIRE_VERSION-linux-amd64-musl.tar.gz" \
+            --output "$archive"
+          printf '%s  %s\n' "$SPIRE_SHA256" "$archive" | sha256sum --check
+          tar -xzf "$archive" -C "$spire_fixture"
+          python examples/spire/verify_policy_gateway.py --spire-bin "$spire_fixture/spire-$SPIRE_VERSION/bin"
       - name: Run customer demo
         run: |
           sh examples/verify-run.sh
