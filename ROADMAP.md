@@ -60,6 +60,7 @@ The offline CLI validates task contracts, signs portable observations, and repor
 - [x] Build and smoke test a non-root pilot image with the installed CLI and gateway libraries. Mount customer configuration and evidence at runtime.
 - [x] Run the offline release verifier as a least-privilege Kubernetes Job and validate it in a disposable cluster with synthetic signed evidence.
 - [x] Expose the independently configured policy gateway over HTTPS for one root workload and task contract. Validate workload credentials and approval before returning a signed decision.
+- [x] Start the installed HTTPS gateway with a trusted Workload API, OPA, and a durable task-scoped decision journal. Use observation mode as the startup default.
 - [ ] Add deterministic criteria for structured outputs, cited facts, and observable state changes. Verify claims against an authoritative source with credentials independent of the agent and the tool that performed the change.
 - [ ] Add a sandbox support-ticket workflow. Authorize a specific queue change, record the MCP call, then independently read the ticket's state and compare it with the approved request. Use an idempotency control for retries and require human approval for writes outside preapproved scope.
 - [ ] For open-ended work, report the individual claims checked and send ambiguous or subjective criteria for human review. Preserve the outcome of that review in the run evidence.

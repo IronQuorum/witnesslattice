@@ -1,13 +1,16 @@
 import base64
+import hashlib
+import io
 import ipaddress
 import json
 import ssl
 import tempfile
 import time
 import unittest
+from contextlib import redirect_stderr
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from unittest.mock import create_autospec
+from unittest.mock import create_autospec, patch
 
 from aiohttp import ClientSession, web
 from cryptography import x509
@@ -20,8 +23,10 @@ from cryptography.x509.oid import NameOID
 from witnesslattice.action import ActionRequest
 from witnesslattice.approval import sign_approval
 from witnesslattice.attestation import decode_envelope, verify_statement
+from witnesslattice.cli import main
 from witnesslattice.opa import OpaPolicy, PolicyDecision
 from witnesslattice.policy_gateway import PolicyGateway
+from witnesslattice.policy_receipts import PolicyReceiptJournal, PolicyReceiptUnavailable
 from witnesslattice.policy_service import create_policy_app
 from witnesslattice.task_contract import load_contract_document
 from witnesslattice.workload_identity import WorkloadIdentityBroker, WorkloadIdentityError, load_registry
@@ -37,6 +42,7 @@ class PolicyServiceTests(unittest.IsolatedAsyncioTestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         folder = Path(temporary.name)
+        self.folder = folder
         source = json.loads((EXAMPLES / "task-contract.json").read_bytes())
         source["allowed_actions"][0]["requires_approval"] = True
         path = folder / "contract.json"
@@ -142,3 +148,64 @@ class PolicyServiceTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(response.status, 401)
         self.identity.authenticate.assert_not_called()
         self.assertEqual(self.receipts, [])
+
+    async def test_served_policy_evidence_can_be_recorded_and_reopened_under_its_exact_task(self):
+        path = self.folder / "policy.sqlite"
+        journal = PolicyReceiptJournal(path, self.document, self.key.public_key())
+        headers = {"Authorization": f"Bearer {TOKEN}"}
+        with patch.object(self.gateway, "_record", journal.record):
+            async with ClientSession() as client:
+                async with client.post(self.url, ssl=self.client_tls, headers=headers, json=self.payload) as response:
+                    self.assertEqual(response.status, 200)
+                    receipt = base64.b64decode((await response.json())["receipt"])
+        journal.record(receipt)
+        reopened = PolicyReceiptJournal(path, self.document, self.key.public_key())
+        self.assertEqual(reopened.read(hashlib.sha256(receipt).hexdigest()), receipt)
+        self.assertIsNone(reopened.read("0" * 64))
+        raw = json.loads((self.folder / "contract.json").read_bytes())
+        raw["run_id"] = "another-run"
+        other_file = self.folder / "another.json"
+        other_file.write_text(json.dumps(raw), encoding="utf-8")
+        foreign = PolicyReceiptJournal(path, load_contract_document(other_file), self.key.public_key())
+        self.assertIsNone(foreign.read(hashlib.sha256(receipt).hexdigest()))
+        with self.assertRaisesRegex(PolicyReceiptUnavailable, "different task"):
+            foreign.record(receipt)
+        path.unlink()
+        with patch.object(self.gateway, "_record", journal.record):
+            async with ClientSession() as client:
+                async with client.post(self.url, ssl=self.client_tls, headers=headers, json=self.payload) as response:
+                    self.assertEqual(response.status, 503)
+                    self.assertEqual(await response.json(), {"reason": "gateway_evidence_unavailable"})
+        self.assertFalse(path.exists())
+
+    async def test_startup_uses_local_workload_api_and_defaults_to_observation(self):
+        key_file = self.folder / "gateway.pem"
+        key_file.write_bytes(self.key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()))
+        journal = self.folder / "gateway.sqlite"
+        command = [
+            "serve-policy-gateway", "--contract", str(self.folder / "contract.json"),
+            "--registry", str(EXAMPLES / "workload-registry.json"), "--private-key", str(key_file),
+            "--server-cert", str(self.folder / "server.pem"), "--server-key", str(self.folder / "server-key.pem"),
+            "--decision-db", str(journal), "--root-agent", self.workload.agent_id, "--gateway-audience", "gateway-aud",
+        ]
+        with patch("spiffe.WorkloadApiClient") as client, redirect_stderr(io.StringIO()):
+            self.assertEqual(main([*command, "--workload-socket", "tcp://127.0.0.1:8181"]), 1)
+            client.assert_not_called()
+            self.assertFalse(journal.exists())
+        constructed = []
+
+        def create_gateway(*args, **kwargs):
+            constructed.append((args, kwargs))
+            return PolicyGateway(*args, **kwargs)
+
+        with (
+            patch("spiffe.WorkloadApiClient") as client,
+            patch("witnesslattice.policy_gateway.PolicyGateway", side_effect=create_gateway),
+            patch("aiohttp.web.run_app") as serve,
+        ):
+            self.assertEqual(main([*command, "--workload-socket", "/run/spire/agent.sock"]), 0)
+            client.assert_called_once_with(socket_path="unix:///run/spire/agent.sock", default_timeout=5.0)
+            serve.assert_called_once()
+            self.assertEqual(serve.call_args.kwargs["host"], "127.0.0.1")
+        self.assertEqual(constructed[0][1]["mode"], "observe")
+        self.assertTrue(journal.is_file())
