@@ -124,12 +124,11 @@ class GatewayTests(unittest.TestCase):
             port = listener.getsockname()[1]
         base = f"http://127.0.0.1:{port}"
         server = subprocess.Popen(
-            ["opa", "run", "--server", "--shutdown-grace-period", "1",
-             "--addr", f"127.0.0.1:{port}", str(REGO), str(metadata)],
+            ["opa", "run", "--server", "--addr", f"127.0.0.1:{port}", str(REGO), str(metadata)],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
         self.addCleanup(server.wait, timeout=5)
-        self.addCleanup(server.terminate)
+        self.addCleanup(server.kill)
         deadline = time.monotonic() + 5
         while True:
             try:

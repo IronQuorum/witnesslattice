@@ -9,6 +9,7 @@ import time
 from collections.abc import Iterator
 from dataclasses import asdict
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
@@ -110,6 +111,18 @@ def _parser() -> argparse.ArgumentParser:
     collector.add_argument("--api-origin", required=True)
     collector.add_argument("--cluster-ca", type=Path)
     collector.add_argument("--collector", required=True)
+    service = commands.add_parser("serve-policy-gateway", help="Serve one enrolled workload's policy gateway over HTTPS")
+    for name in ("contract", "registry", "private-key", "server-cert", "server-key", "decision-db"):
+        service.add_argument(f"--{name}", type=Path, required=True)
+    service.add_argument("--root-agent", required=True)
+    service.add_argument("--gateway-audience", required=True)
+    service.add_argument("--workload-socket")
+    service.add_argument("--opa-origin", default="http://127.0.0.1:8181")
+    service.add_argument("--containment-db", type=Path)
+    service.add_argument("--approver-key", nargs=2, action="append", default=[], metavar=("APPROVER", "PUBLIC_KEY"))
+    service.add_argument("--mode", choices=("observe", "enforce"), default="observe")
+    service.add_argument("--host", default="127.0.0.1")
+    service.add_argument("--port", type=int, default=8443)
     return parser
 
 
@@ -313,6 +326,61 @@ def _observe_release_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def _serve_policy_gateway(args: argparse.Namespace) -> int:
+    try:
+        from aiohttp import web
+        from spiffe import WorkloadApiClient
+        from spiffe.errors import PySpiffeError
+    except ModuleNotFoundError as error:
+        if error.name not in ("aiohttp", "spiffe"):
+            raise
+        raise ValueError("Install witnesslattice with the service extra") from None
+    from .containment import ContainmentLedger
+    from .opa import OpaPolicy
+    from .policy_gateway import PolicyGateway
+    from .policy_receipts import PolicyReceiptJournal
+    from .policy_service import create_policy_app
+    from .workload_identity import WorkloadIdentityBroker, load_registry
+
+    if not 1 <= args.port <= 65535:
+        raise ValueError("Policy listener port is outside its supported range")
+    endpoint = args.workload_socket or os.environ.get("SPIFFE_ENDPOINT_SOCKET", "")
+    if endpoint.startswith("/"):
+        endpoint = "unix://" + endpoint
+    socket = urlsplit(endpoint)
+    if socket.scheme != "unix" or socket.netloc or not socket.path.startswith("/") or socket.query or socket.fragment:
+        raise ValueError("The policy gateway requires a local SPIFFE Unix socket")
+    document = load_contract_document(args.contract)
+    registry = load_registry(args.registry)
+    tenant = document.contract.tenant
+    if not any((item.tenant, item.agent_id) == (tenant, args.root_agent) for item in registry.workloads):
+        raise ValueError("The root agent must be registered in the task's tenant")
+    signing_key = _private_key(args.private_key)
+    approvers = {}
+    for name, path in args.approver_key:
+        if (tenant, name) in approvers:
+            raise ValueError("Provide one trusted key per approver")
+        approvers[(tenant, name)] = _public_key(Path(path))
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.minimum_version = ssl.TLSVersion.TLSv1_2
+    tls.load_cert_chain(args.server_cert, args.server_key)
+    policy = OpaPolicy(args.opa_origin)
+    containment = ContainmentLedger(args.containment_db, create=False) if args.containment_db else None
+    try:
+        with WorkloadApiClient(socket_path=endpoint, default_timeout=5.0) as client:
+            broker = WorkloadIdentityBroker(client, registry, gateway_audience=args.gateway_audience)
+            journal = PolicyReceiptJournal(args.decision_db, document, signing_key.public_key())
+            gateway = PolicyGateway(
+                broker, policy, signing_key, journal.record, mode=args.mode,
+                approval_keys=approvers, containment=containment,
+            )
+            app = create_policy_app(document, gateway, root_agent_id=args.root_agent)
+            web.run_app(app, host=args.host, port=args.port, ssl_context=tls, access_log=None, print=None)
+    except PySpiffeError:
+        raise ValueError("The trusted local SPIFFE Workload API is unavailable") from None
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
@@ -356,6 +424,8 @@ def main(argv: list[str] | None = None) -> int:
             return _release_command(args)
         if args.command == "observe-agent-release":
             return _observe_release_command(args)
+        if args.command == "serve-policy-gateway":
+            return _serve_policy_gateway(args)
 
         if args.command == "validate-workload-registry":
             try:

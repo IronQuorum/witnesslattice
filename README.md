@@ -62,6 +62,18 @@ With OPA on `PATH` and the identity extra installed, run `python -m unittest dis
 
 Use the `service` extra to mount `create_policy_app` on an HTTPS listener for one configured root workload and task contract. `POST /v1/actions/authorize` accepts a bearer JWT-SVID and a bounded action document. An optional UTF-8 argument string and base64 approval receipt bind a protected action to its original approval. The response contains the signed policy decision. Keep actual execution behind the operator's protected gateway boundary.
 
+Start the installed gateway with a local Workload API socket, an independent OPA sidecar, TLS material, and a customer-owned decision journal. The listener starts in observation mode.
+
+```sh
+witnesslattice serve-policy-gateway --contract task.json --registry workloads.json \
+  --root-agent ci-reviewer --gateway-audience witnesslattice-gateway \
+  --workload-socket /run/spire/sockets/agent.sock --opa-origin http://127.0.0.1:8181 \
+  --private-key gateway-signing.pem --server-cert gateway-tls.pem --server-key gateway-tls-key.pem \
+  --decision-db state/policy.sqlite
+```
+
+Configure `--approver-key` for trusted human approvals and `--containment-db` to connect independent suspension and revocation controls. The gateway stores each signed decision in the scoped journal before returning authority. Set `--mode enforce` for an approved pilot after validating the workload, network, and policy boundaries.
+
 ## Reviewed MCP tools
 
 Install `'.[mcp]'` to use the MCP SDK adapter. A gateway administrator reviews an exact HTTPS endpoint, destination audience, tool manifest, operation scope, and argument object. Use `tool_manifest_sha256` to pin the reviewed metadata. The adapter checks the task through `PolicyGateway`, resolves the credential inside the gateway, and compares the server's current manifest before issuing a call.
