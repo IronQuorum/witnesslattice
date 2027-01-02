@@ -110,7 +110,6 @@ agent {{
     server_address = "127.0.0.1"
     server_port = "{server_port}"
     socket_path = "{agent_socket}"
-    admin_socket_path = "{agent_dir / 'admin.sock'}"
     data_dir = "{agent_dir}"
     log_level = "ERROR"
 }}
