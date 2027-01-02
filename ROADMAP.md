@@ -103,6 +103,7 @@ Start with change control for software delivery. Build the first pilot on phases
 
 ### E1 — Pilot an approval-gated change workflow
 
+- [x] Validate the installed policy gateway against a disposable SPIRE trust domain and OPA sidecar, including JWT audience checks and offline decision review.
 - [ ] Package a documented customer-hosted AWS/EKS deployment with an isolated agent, an independently administered gateway and verifier, and short-lived workload identities. Integrate GitHub and one ticketing system.
 - [ ] Start in observe-only mode and document which repositories, agents, and action types are covered. Enable enforcement for one bounded workflow after the customer confirms the expected behavior.
 - [ ] Bind each authorized write to a ticket, the exact proposed change, a scoped identity, and the approval and policy version. Independently verify the resulting PR, its head commit, and the required checks for that commit. Give security operators a separate way to suspend writes and revoke access.
