@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import hashlib
 import json
 
 from aiohttp import web
@@ -85,6 +86,7 @@ def create_policy_app(document: ContractDocument, gateway: PolicyGateway, *, roo
         return _response(
             status, decision.reason, permitted=decision.permitted,
             policy_allowed=decision.policy_allowed, receipt=base64.b64encode(decision.receipt).decode("ascii"),
+            receipt_sha256=hashlib.sha256(decision.receipt).hexdigest(),
         )
 
     app = web.Application(
