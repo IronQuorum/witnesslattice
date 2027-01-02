@@ -146,6 +146,7 @@ def authorize(url, tls, action, token):
 def verify_gateway(folder, stack, args):
     agent, socket_path = start_spire(stack, folder, args.spire_bin)
     endpoint = f"unix://{socket_path}"
+    wait_for("SPIRE Workload API socket", agent, socket_path.stat)
     credentials = stack.enter_context(WorkloadApiClient(socket_path=endpoint, default_timeout=1.0))
     subject = SpiffeId(WORKLOAD)
     jwt = wait_for("SPIRE workload registration", agent, lambda: credentials.fetch_jwt_svid({AUDIENCE}, subject=subject))
