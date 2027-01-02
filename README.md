@@ -199,6 +199,19 @@ witnesslattice revoke-handoff --contract task.json --containment-db state/contai
 - A successful verification establishes who signed the evidence, given a trusted key, and that the supplied bytes match the signed record. Runtime identity, completeness, trusted timestamps, and inference correctness require separate evidence. Systems that need freshness should issue and track run IDs outside the workload.
 - The attestation stores digests and a run ID. Digests of predictable inputs can reveal a match to known content. Share attestations according to the sensitivity of the underlying run.
 
+## Build the customer-hosted pilot image
+
+Build `witnesslattice:pilot` from the repository. The image contains the CLI and gateway libraries on a digest-pinned Python base and runs as UID and GID 65532. Create separate runtime mounts for the customer configuration, state, and any credentials required by the command. [Python base image](https://hub.docker.com/layers/library/python/3.12-slim)
+
+```sh
+docker build --tag witnesslattice:pilot .
+docker run --rm --read-only --network none --cap-drop ALL --security-opt no-new-privileges \
+  --mount type=bind,source="$PWD/examples",target=/examples,readonly \
+  witnesslattice:pilot validate-contract --contract /examples/task-contract.json
+```
+
+The release workflow builds the image and runs the offline smoke test. The pilot deployment roadmap covers a hosted policy gateway, an independent runtime collector, and agent egress isolation.
+
 ## Format and tests
 
 Run evidence uses an [in-toto Statement v1](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md) in a [DSSE envelope](https://github.com/dsse-lf/dsse/blob/master/protocol.md). The profile uses one Ed25519 signature, three ordered subjects named `input`, `model`, and `output`, and a witnesslattice AI-run predicate with the run ID.

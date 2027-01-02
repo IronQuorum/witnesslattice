@@ -1,0 +1,9 @@
+**
+!Dockerfile
+!.dockerignore
+!pyproject.toml
+!LICENSE
+!README.md
+!MANIFEST.in
+!src
+!src/**
