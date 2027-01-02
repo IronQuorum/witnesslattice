@@ -9,7 +9,7 @@ from uuid import uuid4
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from pydantic import Field
 
-from .action import ActionRequest, DelegatedAuthority
+from .action import MAX_HANDOFF_DEPTH, ActionRequest, DelegatedAuthority
 from .attestation import MAX_ENVELOPE_BYTES, STATEMENT_TYPE, decode_envelope, sign_statement, verify_statement
 from .policy_gateway import GatewayDecision, PolicyGateway
 from .task_contract import ActionGrant, ContractDocument, ContractModel, Identifier, SHA256
@@ -17,7 +17,6 @@ from .workload_identity import Workload, WorkloadIdentityBroker, WorkloadIdentit
 
 
 HANDOFF_PREDICATE_TYPE = "https://github.com/IronQuorum/witnesslattice/predicate/agent-handoff/v1"
-MAX_HANDOFF_DEPTH = 8
 MAX_HANDOFF_SECONDS = 600
 MAX_ARCHIVE_RECEIPTS = 40_000
 MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
@@ -138,22 +137,28 @@ class HandoffVerifier:
         except (ValueError, TypeError, KeyError):
             raise HandoffDenied("Handoff receipt could not be verified") from None
 
-    def _check_chain(self, grants: Iterable[tuple[HandoffGrant, str]], now: float) -> HandoffGrant | None:
+    def _check_chain(self, grants: Iterable[tuple[HandoffGrant, str]], now: float) -> tuple[HandoffGrant, ...]:
         previous, previous_sha = None, None
         seen = set()
+        lineage = []
         for current, digest in grants:
             self.check_record(current, previous, previous_sha, now)
             if current.handoff_id in seen:
                 raise HandoffDenied("Repeated handoff in the lineage")
             seen.add(current.handoff_id)
+            lineage.append(current)
             previous, previous_sha = current, digest
-        return previous
+        return tuple(lineage)
 
-    def verify_chain(self, receipts: Sequence[bytes]) -> HandoffGrant | None:
+    def _verify_lineage(self, receipts: Sequence[bytes]) -> tuple[HandoffGrant, ...]:
         if len(receipts) > MAX_HANDOFF_DEPTH:
             raise HandoffDenied("Handoff lineage exceeds the maximum depth")
         grants = ((self._read_grant(receipt), hashlib.sha256(receipt).hexdigest()) for receipt in receipts)
         return self._check_chain(grants, time.time())
+
+    def verify_chain(self, receipts: Sequence[bytes]) -> HandoffGrant | None:
+        lineage = self._verify_lineage(receipts)
+        return lineage[-1] if lineage else None
 
     def subject(self) -> list[dict]:
         return [{"name": "task-contract", "digest": {"sha256": self.document.sha256}}]
@@ -164,7 +169,8 @@ class HandoffVerifier:
     ) -> GatewayDecision:
         """Check the exact delegated action before the independent policy gate."""
         chain = tuple(receipts)
-        leaf = self.verify_chain(chain)
+        lineage = self._verify_lineage(chain)
+        leaf = lineage[-1] if lineage else None
         authenticated = self.authenticate(action.agent_id, token)
         if leaf is None or (leaf.recipient, leaf.recipient_spiffe_id) != (authenticated.agent_id, authenticated.spiffe_id):
             raise HandoffDenied("Calling workload is outside the active handoff")
@@ -174,6 +180,7 @@ class HandoffVerifier:
         authority = DelegatedAuthority(
             receipt_sha256=hashlib.sha256(chain[-1]).hexdigest(),
             recipient_spiffe_id=leaf.recipient_spiffe_id, expires_at=leaf.expires_at,
+            handoff_ids=tuple(grant.handoff_id for grant in lineage),
         )
         return gate.authorize(
             self.document, action, token, arguments=arguments, approval_receipt=approval_receipt, delegation=authority,
