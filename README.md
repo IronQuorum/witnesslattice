@@ -150,6 +150,19 @@ Configure `ReleaseAdmission` on the gateway to require matching, fresh runtime e
 
 Use `MountedReleaseObserver` to combine that control-plane image evidence with independently measured model manifests, instructions, and tool inventories. Configure the regular files that the trusted launcher mounts for the same deployment. The observer reads those bytes and leaves unavailable or unstable measurements unverified. The evidence covers the measured files and the configured pod's reported image. Connectors that need to prove the loaded model weights or applied instructions require separate runtime evidence.
 
+The approver and runtime collector can sign their independently obtained JSON records from the installed wheel. The reviewer supplies the registered deployment and active release from trusted configuration.
+
+```sh
+witnesslattice sign-approved-release --statement approved.json --private-key approver-private.pem \
+  --receipt approval.json
+witnesslattice sign-runtime-release --statement observed.json --private-key observer-private.pem \
+  --receipt runtime.json
+witnesslattice review-agent-release --target target.json --approver-key approver-public.pem \
+  --observer-key observer-public.pem --approval-receipt approval.json --observation-receipt runtime.json
+```
+
+The approval, observation, and target files use the `ApprovedRelease`, `RuntimeReleaseObservation`, and `ReleaseTarget` schemas. The review emits JSON findings and returns success only when all approved artifacts match fresh observed evidence.
+
 ## Preserve shared context versions
 
 `ContextRevisionStore` lets a trusted gateway append bounded context payloads to an operator-held workspace for one exact task contract. A write identifies its prior version and payload digest. Each revision records its source digest, writer, and gateway decision reference. A read resolves the exact workspace, task, version, and digest.
