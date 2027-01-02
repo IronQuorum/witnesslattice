@@ -210,7 +210,9 @@ docker run --rm --read-only --network none --cap-drop ALL --security-opt no-new-
   witnesslattice:pilot validate-contract --contract /examples/task-contract.json
 ```
 
-The release workflow builds the image and runs the offline smoke test. The pilot deployment roadmap covers a hosted policy gateway, an independent runtime collector, and agent egress isolation.
+The release workflow builds the image and runs the offline smoke test. It also runs the [release review Job](examples/kubernetes/release-review.yaml) in a disposable Kubernetes cluster. The Job mounts signed evidence and public verification keys, uses a read-only root filesystem, and has no service-account token. Its network policy denies traffic on clusters that enforce Kubernetes network policy.
+
+On a customer cluster, supply the Job's named Secret with `target.json`, `approval.json`, `runtime.json`, `approver.pem`, and `observer.pem`. Use your registry's approved image digest in the Job. The pilot roadmap also covers hosting the policy gateway and isolating agent egress. [kind setup](https://kind.sigs.k8s.io/docs/user/quick-start/)
 
 ## Format and tests
 

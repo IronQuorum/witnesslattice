@@ -1,0 +1,69 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: witnesslattice-release-review
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: witnesslattice-release-review
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress: []
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: witnesslattice-release-review
+spec:
+  activeDeadlineSeconds: 90
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: witnesslattice-release-review
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: reviewer
+          image: witnesslattice:pilot
+          imagePullPolicy: IfNotPresent
+          args:
+            - review-agent-release
+            - --target
+            - /review/target.json
+            - --approver-key
+            - /review/approver.pem
+            - --observer-key
+            - /review/observer.pem
+            - --approval-receipt
+            - /review/approval.json
+            - --observation-receipt
+            - /review/runtime.json
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: review-inputs
+              mountPath: /review
+              readOnly: true
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+      volumes:
+        - name: review-inputs
+          secret:
+            secretName: witnesslattice-release-review
+            defaultMode: 0444
