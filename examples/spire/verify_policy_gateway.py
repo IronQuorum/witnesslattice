@@ -120,9 +120,15 @@ plugins {{
     WorkloadAttestor "unix" {{ plugin_data {{}} }}
 }}
 """, encoding="utf-8")
+    agent_log = folder / "spire-agent.log"
     agent = stack.enter_context(service(
-        [agent_bin, "run", "-config", agent_config, "-joinTokenFile", join_file], folder / "spire-agent.log",
+        [agent_bin, "run", "-config", agent_config, "-joinTokenFile", join_file], agent_log,
     ))
+    try:
+        wait_for("SPIRE Workload API socket", agent, agent_socket.stat)
+    except RuntimeError as error:
+        diagnostics = agent_log.read_text(encoding="utf-8", errors="replace").replace(token, "[redacted]")
+        raise RuntimeError(f"{error} (agent exit status: {agent.poll()}): {diagnostics[-2000:]}") from None
     command(
         server_bin, "entry", "create", "-socketPath", server_socket, "-parentID", AGENT,
         "-spiffeID", WORKLOAD, "-selector", f"unix:uid:{os.getuid()}", "-jwtSVIDTTL", "300",
@@ -146,7 +152,6 @@ def authorize(url, tls, action, token):
 def verify_gateway(folder, stack, args):
     agent, socket_path = start_spire(stack, folder, args.spire_bin)
     endpoint = f"unix://{socket_path}"
-    wait_for("SPIRE Workload API socket", agent, socket_path.stat)
     credentials = stack.enter_context(WorkloadApiClient(socket_path=endpoint, default_timeout=1.0))
     subject = SpiffeId(WORKLOAD)
     jwt = wait_for("SPIRE workload registration", agent, lambda: credentials.fetch_jwt_svid({AUDIENCE}, subject=subject))
