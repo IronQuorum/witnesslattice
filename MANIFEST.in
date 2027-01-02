@@ -5,3 +5,6 @@ include examples/workload-registry.json
 include examples/opa/gateway.rego
 include examples/wardlattice-ci-review.json
 include examples/wardlattice-ci-claim.json
+include examples/kubernetes/release-review.yaml
+include examples/kubernetes/release_inputs.py
+include examples/kubernetes/run-kind-review.sh
