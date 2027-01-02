@@ -36,8 +36,19 @@ class ContainmentEvent(ContractModel):
 class ContainmentLedger:
     """Use a local operator-owned journal independent of the workload runtime."""
 
-    def __init__(self, database: Path):
+    def __init__(self, database: Path, *, create: bool = True):
         self._database = database
+        self._read_uri = database.absolute().as_uri() + "?mode=ro"
+        if not create:
+            try:
+                with closing(self._read_connection()) as connection:
+                    connection.execute(
+                        "SELECT tenant, run_id, contract_sha256, kind, handoff_id, operator, recorded_at "
+                        "FROM containment_events LIMIT 0"
+                    )
+            except sqlite3.Error:
+                raise ContainmentUnavailable("An existing containment journal is required") from None
+            return
         ensure_database(database)
         with write_transaction(database) as connection:
             connection.execute(
@@ -55,6 +66,9 @@ class ContainmentLedger:
                 """
             )
 
+    def _read_connection(self) -> sqlite3.Connection:
+        return sqlite3.connect(self._read_uri, uri=True, timeout=5.0)
+
     def _record(
         self, document: ContractDocument, kind: Literal["run", "handoff"], handoff_id: str | None, operator: str,
     ) -> None:
@@ -62,16 +76,19 @@ class ContainmentLedger:
             tenant=document.contract.tenant, run_id=document.contract.run_id, contract_sha256=document.sha256,
             kind=kind, handoff_id=handoff_id, operator=operator, recorded_at=int(time.time()),
         )
-        with write_transaction(self._database) as connection:
-            connection.execute(
-                """
-                INSERT OR IGNORE INTO containment_events (
-                    tenant, run_id, contract_sha256, kind, handoff_id, operator, recorded_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (event.tenant, event.run_id, event.contract_sha256, event.kind, event.handoff_id or "",
-                 event.operator, event.recorded_at),
-            )
+        try:
+            with write_transaction(self._database, require_existing=True) as connection:
+                connection.execute(
+                    """
+                    INSERT OR IGNORE INTO containment_events (
+                        tenant, run_id, contract_sha256, kind, handoff_id, operator, recorded_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (event.tenant, event.run_id, event.contract_sha256, event.kind, event.handoff_id or "",
+                     event.operator, event.recorded_at),
+                )
+        except sqlite3.Error:
+            raise ContainmentUnavailable("Containment event could not be recorded") from None
 
     def suspend_run(self, document: ContractDocument, *, operator: str) -> None:
         """Suspend new protected operations for the exact tenant and root run."""
@@ -85,8 +102,7 @@ class ContainmentLedger:
         """Look up a suspension or any revoked ancestor in the current signed lineage."""
         markers = ", ".join("?" for _ in handoff_ids) or "NULL"
         try:
-            database_uri = self._database.absolute().as_uri() + "?mode=ro"
-            with closing(sqlite3.connect(database_uri, uri=True, timeout=5.0)) as connection:
+            with closing(self._read_connection()) as connection:
                 row = connection.execute(
                     f"""
                     SELECT kind FROM containment_events

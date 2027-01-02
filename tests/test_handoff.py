@@ -1,7 +1,10 @@
 import hashlib
+import io
 import json
+import sqlite3
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import create_autospec, patch
@@ -11,6 +14,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from witnesslattice.a2a_handoff import EXTENSION_URI, A2AHandoffStore
 from witnesslattice.action import ActionRequest
 from witnesslattice.attestation import decode_envelope, sign_statement, verify_statement
+from witnesslattice.cli import main
 from witnesslattice.containment import ContainmentLedger, ContainmentUnavailable
 from witnesslattice.fleet_budget import FleetBudgetLedger, FleetBudgetUnavailable, FleetLimits
 from witnesslattice.fleet_review import reconcile_fleet_budget
@@ -390,3 +394,35 @@ class HandoffTests(unittest.TestCase):
             missing = gate.authorize(self.document, action, "lead-token")
         self.assertFalse(missing.permitted)
         self.assertEqual(missing.reason, "containment_state_unavailable")
+
+    def test_operator_commands_use_existing_state_and_block_new_grants(self):
+        path = self.contract_file.with_suffix(".sqlite")
+        options = [
+            "--contract", str(self.contract_file), "--containment-db", str(path), "--operator", "fixture-operator",
+        ]
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(main(["suspend-run", *options]), 1)
+        self.assertFalse(path.exists())
+        with sqlite3.connect(path) as simple:
+            simple.execute("CREATE TABLE unrelated(id INTEGER)")
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(main(["suspend-run", *options]), 1)
+        with sqlite3.connect(path) as simple:
+            self.assertEqual(simple.execute("SELECT name FROM sqlite_master").fetchall(), [("unrelated",)])
+
+        ledger = ContainmentLedger(path)
+        issuer = HandoffIssuer(self.verifier, self.authority_key, containment=ledger)
+        parent = issuer.issue("lead", "lead-token", "worker", (self.read,), expires_at=NOW + 60)
+        parent_id = self.verifier.verify_chain((parent,)).handoff_id
+        with redirect_stdout(io.StringIO()) as result:
+            self.assertEqual(main(["revoke-handoff", *options, "--handoff-id", parent_id]), 0)
+        self.assertEqual(json.loads(result.getvalue())["handoff_id"], parent_id)
+        with self.assertRaisesRegex(HandoffDenied, "handoff_revoked"):
+            issuer.issue(
+                "worker", "worker-token", "checker", (self.read,), expires_at=NOW + 30, parent_receipts=(parent,),
+            )
+        with redirect_stdout(io.StringIO()) as result:
+            self.assertEqual(main(["suspend-run", *options]), 0)
+        self.assertEqual(json.loads(result.getvalue())["status"], "suspended")
+        with self.assertRaisesRegex(HandoffDenied, "root_run_suspended"):
+            issuer.issue("lead", "lead-token", "worker", (self.read,), expires_at=NOW + 50)
