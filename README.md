@@ -156,6 +156,10 @@ Use `MountedReleaseObserver` to combine that control-plane image evidence with i
 
 Use `ContextGateway` as the workload-facing access boundary. Grant the `shared-context` tool's exact `publish` or `read` action for a resource from `context_resource(workspace, name)`. Human approvals bind the exact revision proposal or reference. With a handoff verifier configured, a delegated worker must provide its active signed grant before the normal policy checks run. Keep the database and direct store interface inside the gateway boundary.
 
+## Suspend an agent run or revoke a handoff
+
+Attach an operator-owned `ContainmentLedger` to each gateway that protects the run. The operator can suspend the exact tenant and root run or revoke a signed handoff by its grant ID. The gateway rechecks containment before releasing permission, and a revoked ancestor blocks descendant grants. The journal keeps stops across restarts and leaves the earlier evidence available. Runtime termination and cancellation of already dispatched work use separate controls.
+
 ## Trust model
 
 - A trusted observer should capture the artifacts and control the signing key independently of the AI process. The sample CLI signs the files it is given. Runtime capture and hardware-backed key custody are future integrations.

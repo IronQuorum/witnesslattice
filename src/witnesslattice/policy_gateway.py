@@ -11,6 +11,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 from .action import ActionRequest, DelegatedAuthority
 from .approval import ApprovalDenied, OperationApproval, verify_approval
 from .attestation import STATEMENT_TYPE, sign_statement
+from .containment import ContainmentLedger, ContainmentUnavailable
 from .fleet_budget import FleetBudgetLedger, FleetBudgetUnavailable
 from .opa import OpaPolicy, PolicyUnavailable
 from .release_integrity import ReleaseAdmission
@@ -51,6 +52,7 @@ class PolicyGateway:
         approval_keys: Mapping[tuple[str, str], Ed25519PublicKey] | None = None,
         fleet_budget: FleetBudgetLedger | None = None,
         release_admission: ReleaseAdmission | None = None,
+        containment: ContainmentLedger | None = None,
     ):
         if mode not in ("observe", "enforce"):
             raise ValueError("Gateway mode must be observe or enforce")
@@ -62,6 +64,15 @@ class PolicyGateway:
         self._approval_keys = dict(approval_keys or {})
         self._fleet_budget = fleet_budget
         self._release_admission = release_admission
+        self._containment = containment
+
+    def _containment_reason(self, document: ContractDocument, delegation: DelegatedAuthority | None) -> str | None:
+        if self._containment is None:
+            return None
+        try:
+            return self._containment.blocked_reason(document, delegation.handoff_ids if delegation else ())
+        except ContainmentUnavailable:
+            return "containment_state_unavailable"
 
     def _evaluate(
         self, document: ContractDocument, action: ActionRequest, workload: Workload,
@@ -117,7 +128,10 @@ class PolicyGateway:
             if delegation is not None and delegation.recipient_spiffe_id != workload_id:
                 decision = _PolicyCheck(False, "delegated_identity_mismatch")
             else:
-                decision = self._evaluate(document, action, workload, arguments, approval_receipt)
+                blocked = self._containment_reason(document, delegation)
+                decision = _PolicyCheck(False, blocked) if blocked else self._evaluate(
+                    document, action, workload, arguments, approval_receipt,
+                )
 
         approval = decision.approval
         decision_id = str(uuid4())
@@ -147,6 +161,11 @@ class PolicyGateway:
                 elif charge.expires_at is not None:
                     authority_deadlines.append(charge.expires_at)
 
+        if self._containment is not None and decision.allowed:
+            blocked = self._containment_reason(document, delegation)
+            if blocked is not None:
+                decision = _PolicyCheck(False, blocked, decision.revision, approval)
+
         decided_at = time.time()
         if delegation is not None and delegation.expires_at <= decided_at:
             decision = _PolicyCheck(False, "delegated_authority_expired", decision.revision, decision.approval)
@@ -172,7 +191,9 @@ class PolicyGateway:
                 "evaluated_policy_sha256": decision.revision,
                 "approval_id": approval.approval_id if approval is not None else None,
                 "approved_arguments_sha256": approval.arguments_sha256 if approval is not None else None,
-                **({"handoff_sha256": delegation.receipt_sha256} if delegation is not None else {}),
+                **({
+                    "handoff_sha256": delegation.receipt_sha256, "handoff_lineage": list(delegation.handoff_ids),
+                } if delegation is not None else {}),
                 **({"fleet_charge": asdict(charge)} if charge is not None else {}),
                 **({"release_evidence": asdict(release)} if release is not None else {}),
                 "mode": self._mode,

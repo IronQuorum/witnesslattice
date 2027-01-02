@@ -11,6 +11,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from witnesslattice.a2a_handoff import EXTENSION_URI, A2AHandoffStore
 from witnesslattice.action import ActionRequest
 from witnesslattice.attestation import decode_envelope, sign_statement, verify_statement
+from witnesslattice.containment import ContainmentLedger, ContainmentUnavailable
 from witnesslattice.fleet_budget import FleetBudgetLedger, FleetBudgetUnavailable, FleetLimits
 from witnesslattice.fleet_review import reconcile_fleet_budget
 from witnesslattice.handoff import HandoffAction, HandoffArchive, HandoffDenied, HandoffIssuer, HandoffRoot, HandoffVerifier
@@ -329,3 +330,63 @@ class HandoffTests(unittest.TestCase):
             self.document, snapshot, (receipts[0], out_of_scope, receipts[2]), key, handoffs=archive,
         )
         self.assertEqual(failed.entries[1].reason, "signed_action_exceeds_handoff")
+
+    def test_revoked_parent_stops_descendants_and_survives_envelope_serialization(self):
+        ledger = ContainmentLedger(self.contract_file.with_suffix(".sqlite"))
+        gate = PolicyGateway(
+            self.identity, self.policy, self.gateway_key, self.records.append, mode="enforce", containment=ledger,
+        )
+        parent, child = self.chain()
+        self.assertTrue(self.verifier.authorize_action(gate, (parent, child), self.action, "checker-token").permitted)
+        parent_grant = self.verifier.verify_chain((parent,))
+        ledger.revoke_handoff(self.document, parent_grant.handoff_id, operator="operator")
+        child_decision = self.verifier.authorize_action(gate, (parent, child), self.action, "checker-token")
+        self.assertFalse(child_decision.permitted)
+        self.assertEqual(child_decision.reason, "handoff_revoked")
+        self.assertTrue(self.verifier.authorize_action(gate, self.chain(), self.action, "checker-token").permitted)
+        equivalent = json.dumps(json.loads(parent), indent=2).encode()
+        worker_action = self.action.model_copy(update={"agent_id": "worker"})
+        parent_decision = self.verifier.authorize_action(gate, (equivalent,), worker_action, "worker-token")
+        self.assertFalse(parent_decision.permitted)
+        self.assertEqual(parent_decision.reason, "handoff_revoked")
+
+    def test_root_suspension_persists_and_leaves_earlier_evidence_intact(self):
+        path = self.contract_file.with_suffix(".sqlite")
+        ledger = ContainmentLedger(path)
+        gate = PolicyGateway(
+            self.identity, self.policy, self.gateway_key, self.records.append, mode="enforce", containment=ledger,
+        )
+        root_action = self.action.model_copy(update={"agent_id": "lead"})
+        before = gate.authorize(self.document, root_action, "lead-token")
+        self.assertTrue(before.permitted)
+        actor = ContainmentLedger(path)
+        actor.suspend_run(self.document, operator="operator")
+        actor.suspend_run(self.document, operator="operator")
+        self.assertEqual(ContainmentLedger(path).blocked_reason(self.document), "root_run_suspended")
+        root = gate.authorize(self.document, root_action, "lead-token")
+        child = self.verifier.authorize_action(gate, self.chain(), self.action, "checker-token")
+        self.assertEqual((root.reason, child.reason), ("root_run_suspended", "root_run_suspended"))
+        evidence = verify_statement(decode_envelope(self.records[0]), self.gateway_key.public_key())
+        self.assertTrue(evidence["predicate"]["permitted"])
+        self.contract["tenant"] = "tenant-other"
+        self.assertIsNone(ledger.blocked_reason(self.save_contract()))
+
+    def test_gateway_rechecks_suspension_after_policy_and_denies_when_state_is_unavailable(self):
+        ledger = ContainmentLedger(self.contract_file.with_suffix(".sqlite"))
+        gate = PolicyGateway(
+            self.identity, self.policy, self.gateway_key, self.records.append, mode="enforce", containment=ledger,
+        )
+        action = self.action.model_copy(update={"agent_id": "lead"})
+
+        def stop_during_policy(_):
+            ledger.suspend_run(self.document, operator="operator")
+            return self.policy.evaluate.return_value
+
+        self.policy.evaluate.side_effect = stop_during_policy
+        result = gate.authorize(self.document, action, "lead-token")
+        self.assertFalse(result.permitted)
+        self.assertEqual(result.reason, "root_run_suspended")
+        with patch.object(ledger, "blocked_reason", side_effect=ContainmentUnavailable):
+            missing = gate.authorize(self.document, action, "lead-token")
+        self.assertFalse(missing.permitted)
+        self.assertEqual(missing.reason, "containment_state_unavailable")
